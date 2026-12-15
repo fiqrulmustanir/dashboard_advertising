@@ -1,0 +1,12 @@
+.table-excel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.btn-export-excel { cursor: pointer; white-space: nowrap; }
+.btn-export-excel:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+.btn-export-excel:disabled { cursor: wait; opacity: .65; }
+.table-excel-error { color: var(--color-danger); font-size: 12px; }

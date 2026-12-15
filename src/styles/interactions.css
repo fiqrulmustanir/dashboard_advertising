@@ -1,0 +1,94 @@
+/* Quiet hover feedback shared by every dashboard page. */
+:root {
+  --hover-duration: 160ms;
+  --hover-easing: cubic-bezier(.2, .65, .3, 1);
+  --hover-shadow: 0 3px 10px rgb(23 32 51 / 7%);
+}
+[data-theme="dark"] { --hover-shadow: 0 3px 10px rgb(0 0 0 / 16%); }
+
+:root :is(button, a, summary, .sidebar-toggle, [role="option"], .sales-revenue-option),
+:root :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]) {
+  transition: background-color var(--hover-duration) var(--hover-easing),
+    border-color var(--hover-duration) var(--hover-easing),
+    color var(--hover-duration) var(--hover-easing),
+    box-shadow var(--hover-duration) var(--hover-easing),
+    transform var(--hover-duration) var(--hover-easing);
+}
+
+:root :is(.kpi-card, .promax-kpi, .detail-chart-card, .outstanding-total) {
+  transition: border-color var(--hover-duration) var(--hover-easing),
+    box-shadow var(--hover-duration) var(--hover-easing);
+}
+
+:root :is(.nav-item-text, .kpi-detail-link-icon) {
+  transition: transform var(--hover-duration) var(--hover-easing);
+}
+
+:root table tbody :is(tr, td, th) {
+  transition: background-color var(--hover-duration) var(--hover-easing),
+    box-shadow var(--hover-duration) var(--hover-easing);
+}
+
+/* Hover effects only run when the device has a precise pointing cursor. */
+@media (hover: hover) and (pointer: fine) {
+  :root :is(.kpi-card:not(.sales-revenue-cards > *), .promax-kpi, .detail-chart-card, .outstanding-total):hover {
+    border-color: var(--color-border-hover);
+    box-shadow: var(--hover-shadow);
+  }
+
+  :root :is(input, select, textarea):enabled:not([readonly]):hover {
+    border-color: var(--color-border-hover);
+  }
+
+  :root :is(.workspace-tabs, .outstanding-tabs) button:enabled:hover {
+    color: var(--color-primary);
+    border-bottom-color: var(--color-primary);
+  }
+
+  :root :is(summary, .sales-revenue-option, .autocomplete-item, [role="option"]):hover,
+  :root :is(.sales-revenue-search, .overview-detail-pagination, .outstanding-period) button:enabled:hover {
+    background-color: var(--color-primary-subtle);
+  }
+
+  :root .kpi-detail-tabs a:hover {
+    border-color: var(--color-primary);
+    box-shadow: var(--hover-shadow);
+  }
+
+  :root .sidebar .nav-item:hover .nav-item-text { transform: translateX(2px); }
+  :root .kpi-detail-link:hover .kpi-detail-link-icon { transform: translateX(2px); }
+
+  /* An inset tint keeps the comparison table's existing column colors intact. */
+  :root table tbody tr:hover > :is(td, th) {
+    box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--color-primary) 5%, transparent);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :root button:is(.btn-download-report, .btn-export, .topbar-pill-btn, .topbar-icon-btn,
+    .topbar-user-badge, .promax-apply, .login-btn-primary, .login-util-btn):enabled:not([aria-disabled="true"]):hover {
+    transform: translateY(-1px);
+    box-shadow: var(--hover-shadow);
+  }
+
+  :root button:is(.btn-download-report, .btn-export, .topbar-pill-btn, .topbar-icon-btn,
+    .topbar-user-badge, .promax-apply, .login-btn-primary, .login-util-btn):enabled:active {
+    transform: translateY(0);
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --hover-duration: 0s; }
+}
+
+/* Also neutralize older hover transforms on touch screens and reduced motion. */
+@media (prefers-reduced-motion: reduce), (hover: none), (pointer: coarse) {
+  :root button:hover,
+  :root .nav-item:hover .nav-item-text,
+  :root .kpi-card-overview:hover,
+  :root .kpi-card-overview:hover .kpi-card-icon-box,
+  :root .kpi-detail-link:hover .kpi-detail-link-icon {
+    transform: none;
+  }
+}

@@ -1,0 +1,73 @@
+image: atlassian/default-image:3
+
+pipelines:
+  branches:
+    stage:
+      - step:
+          name: Stage - pull secrets
+          artifacts: [.env]
+          script:
+            - apt update && apt install -y curl
+            - curl -1sLf 'https://artifacts-cli.infisical.com/setup.deb.sh' | bash
+            - apt-get update && apt-get install -y infisical
+            - export INFISICAL_TOKEN=$(infisical login --method=universal-auth --client-id=$INFISICAL_CLIENT_ID --client-secret=$INFISICAL_CLIENT_SECRET --silent --plain)
+            - infisical export --projectId=$INFISICAL_PROJECT_ID --env=staging > .env
+      - step:
+          name: Stage - deploy
+          artifacts: [.env]
+          deployment: Staging
+          script:
+            - export ENV_DEPLOY=$(base64 -w 0 .env)
+            - pipe: atlassian/ssh-run:0.3.0
+              variables:
+                SSH_USER: 'root'
+                SERVER: $STAGE_SERVER
+                SSH_KEY: $MY_SSH_KEY
+                MODE: 'script'
+                PORT: $STAGE_PORT
+                COMMAND: 'deploy-ext/deploy.sh'
+                ENV_VARS: >-
+                  REPO_URL=$BITBUCKET_GIT_SSH_ORIGIN
+                  APPNAME=$APPNAME
+                  APPPATH=$APPPATH
+                  ENV_DEPLOY=$ENV_DEPLOY
+                  MODE_ENV=$MODE_ENV
+                  BRANCH=${BITBUCKET_BRANCH}
+                  COMMIT=${BITBUCKET_COMMIT}
+                  SSLKEY=${SSLKEY}
+                  SSLCERT=${SSLCERT}
+
+    live:
+      - step:
+          name: Live - pull secrets
+          artifacts: [.env]
+          script:
+            - apt update && apt install -y curl
+            - curl -1sLf 'https://artifacts-cli.infisical.com/setup.deb.sh' | bash
+            - apt-get update && apt-get install -y infisical
+            - export INFISICAL_TOKEN=$(infisical login --method=universal-auth --client-id=$INFISICAL_CLIENT_ID --client-secret=$INFISICAL_CLIENT_SECRET --silent --plain)
+            - infisical export --projectId=$INFISICAL_PROJECT_ID --env=prod | sed -E "s/='(.*)'$/=\1/" > .env
+      - step:
+          name: Live - deploy
+          artifacts: [.env]
+          deployment: Production
+          script:
+            - export ENV_DEPLOY=$(base64 -w 0 .env)
+            - pipe: atlassian/ssh-run:0.3.0
+              variables:
+                SSH_USER: 'root'
+                SERVER: $LIVE_SERVER
+                SSH_KEY: $MY_SSH_KEY
+                MODE: 'script'
+                PORT: $LIVE_PORT
+                COMMAND: 'deploy-ext/deploy.sh'
+                ENV_VARS: >-
+                  REPO_URL=$BITBUCKET_GIT_SSH_ORIGIN
+                  APPNAME=$APPNAME
+                  APPPATH=$APPPATH
+                  ENV_DEPLOY=$ENV_DEPLOY
+                  MODE_ENV=$MODE_ENV
+                  BRANCH=${BITBUCKET_BRANCH}
+                  COMMIT=${BITBUCKET_COMMIT}
+                  SSLKEY=${SSLKEY}
+                  SSLCERT=${SSLCERT}

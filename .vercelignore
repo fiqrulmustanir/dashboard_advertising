@@ -1,0 +1,7 @@
+public-excel/
+dist-excel/
+public/*.xlsx
+public/*.json
+server/users.json
+.env*
+!.env.example

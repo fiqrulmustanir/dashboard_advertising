@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: aptana-advertising
+    runtime: node
+    plan: standard
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run build:render
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: NODE_ENV
+        value: production
+      - key: VITE_DATA_MODE
+        value: remote
+      - key: VITE_USE_MOCK_DATA
+        value: "false"
+      - key: DASHBOARD_CACHE_NAMESPACE
+        value: aptana:render:production
+      - key: DASHBOARD_SESSION_SECRET
+        generateValue: true
+      - key: DASHBOARD_PASSWORD
+        sync: false
+      - key: DASHBOARD_USERS
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: REDIS_PASSWORD
+        sync: false
+      - key: SHAREPOINT_MAIN_URL
+        sync: false
+      - key: SHAREPOINT_KUPONKU_URL
+        sync: false
+      - key: SHAREPOINT_OUTSTANDING_URL
+        sync: false

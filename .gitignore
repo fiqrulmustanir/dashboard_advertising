@@ -1,0 +1,49 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+# Local credentials and Excel simulation output
+.env
+.env.*
+!.env.example
+server/users.json
+deploy-ext/sslcert/*.key
+deploy-ext/sslcert/*.crt
+public-excel/
+dist-excel/
+
+# Data workbooks and local cache
+*.xlsx
+public/*.json
+!public/favicon.svg
+!public/icons.svg
+
+# Local notes, deployment guides, and generated audit reports
+/DEPLOY_*.md
+/Laporan_*.md
+/Laporan_*.txt
+/Simulasi_*.md
+/reports/
+/docs/
+/MEKANISME_TEKNIS.md
+/scratch/sales-audit/

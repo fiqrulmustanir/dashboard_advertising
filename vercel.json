@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist-excel",
+  "functions": {
+    "api/kuponku-promax.js": {
+      "maxDuration": 300
+    },
+    "api/deposit-balance.js": {
+      "maxDuration": 300
+    },
+    "api/update-data.js": {
+      "maxDuration": 300,
+      "memory": 2048
+    },
+    "api/session.js": {
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/$1" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

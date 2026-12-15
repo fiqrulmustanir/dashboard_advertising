@@ -1,0 +1,183 @@
+/**
+ * Aptana Citra Solusindo — Design System Tokens
+ * Supports Light Mode (Corporate Clean) and Classic Dark Mode (Sharp & Clear Contrast)
+ */
+
+:root,
+[data-theme="light"] {
+  /* ─── Brand Colors ─── */
+  --color-primary: #2563EB;
+  --color-primary-dark: #1D4ED8;
+  --color-primary-light: #3B82F6;
+  --color-primary-glow: rgba(37, 99, 235, 0.18);
+  --color-primary-subtle: rgba(37, 99, 235, 0.08);
+
+  /* ─── Background Layers ─── */
+  --color-bg-body: #F4F6FA;
+  --color-bg-dark: #FFFFFF;
+  --color-bg-sidebar: #FFFFFF;
+  --color-bg-topbar: #FFFFFF;
+  --color-bg-card: #FFFFFF;
+  --color-bg-card-hover: #F8FAFC;
+  --color-surface: #F8FAFC;
+  --color-surface-elevated: #FFFFFF;
+
+  /* ─── Text ─── */
+  --color-text: #0F172A;
+  --color-text-secondary: #334155;
+  --color-text-muted: #64748B;
+  --color-text-inverse: #FFFFFF;
+
+  /* ─── Semantic ─── */
+  --color-success: #16A34A;
+  --color-success-bg: rgba(22, 163, 74, 0.1);
+  --color-warning: #D97706;
+  --color-warning-bg: rgba(217, 119, 6, 0.1);
+  --color-danger: #DC2626;
+  --color-danger-bg: rgba(220, 38, 38, 0.1);
+  --color-info: #2563EB;
+  --color-info-bg: rgba(37, 99, 235, 0.1);
+
+  /* ─── Chart Palette ─── */
+  --chart-blue: #2563EB;
+  --chart-cyan: #0891B2;
+  --chart-purple: #7C3AED;
+  --chart-pink: #DB2777;
+  --chart-orange: #EA580C;
+  --chart-green: #16A34A;
+  --chart-yellow: #CA8A04;
+  --chart-red: #DC2626;
+
+  /* ─── Borders & Dividers ─── */
+  --color-border: #E2E8F0;
+  --color-border-hover: #CBD5E1;
+  --color-border-active: #2563EB;
+  --color-divider: #F1F5F9;
+
+  /* ─── Elevation & Cards ─── */
+  --card-border-color: #E2E8F0;
+  --card-bg-solid: #FFFFFF;
+
+  /* ─── Shadows ─── */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -4px rgba(0, 0, 0, 0.04);
+  --shadow-glow: 0 4px 16px rgba(37, 99, 235, 0.12);
+
+  /* ─── Banner Gradient ─── */
+  --banner-bg: linear-gradient(135deg, #1E40AF 0%, #2563EB 60%, #3B82F6 100%);
+  --banner-text: #FFFFFF;
+  --banner-subtext: rgba(255, 255, 255, 0.85);
+
+  /* ─── Typography ─── */
+  --font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+
+  --text-xs: 0.6875rem;    /* 11px */
+  --text-sm: 0.8125rem;    /* 13px */
+  --text-base: 0.9375rem;  /* 15px */
+  --text-lg: 1.125rem;     /* 18px */
+  --text-xl: 1.375rem;     /* 22px */
+  --text-2xl: 1.75rem;     /* 28px */
+  --text-3xl: 2.25rem;     /* 36px */
+
+  --font-normal: 400;
+  --font-medium: 500;
+  --font-semibold: 600;
+  --font-bold: 700;
+
+  /* ─── Spacing ─── */
+  --space-xs: 0.25rem;
+  --space-sm: 0.5rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2rem;
+  --space-2xl: 3rem;
+
+  /* ─── Border Radius ─── */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-full: 9999px;
+
+  /* ─── Transitions ─── */
+  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-base: 250ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-slow: 400ms cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ─── Layout ─── */
+  --sidebar-width: 250px;
+  --sidebar-collapsed: 72px;
+  --topbar-height: 64px;
+  --content-max-width: 1440px;
+}
+
+/* ════════════════════════════════════════════════════════════
+   EVALUATED CLASSIC NIGHT MODE (Sharp, Clear, High Legibility)
+   ════════════════════════════════════════════════════════════ */
+[data-theme="dark"] {
+  /* ─── Brand Colors ─── */
+  --color-primary: #3B82F6;
+  --color-primary-dark: #1D4ED8;
+  --color-primary-light: #60A5FA;
+  --color-primary-glow: rgba(59, 130, 246, 0.25);
+  --color-primary-subtle: rgba(59, 130, 246, 0.14);
+
+  /* ─── Background Layers (Solid, Clear Slate) ─── */
+  --color-bg-body: #0B0F19;
+  --color-bg-dark: #0F172A;
+  --color-bg-sidebar: #0F172A;
+  --color-bg-topbar: #0F172A;
+  --color-bg-card: #1E293B;
+  --color-bg-card-hover: #243247;
+  --color-surface: #1E293B;
+  --color-surface-elevated: #283548;
+
+  /* ─── Text (Crisp White & Clear Slate) ─── */
+  --color-text: #F8FAFC;
+  --color-text-secondary: #CBD5E1;
+  --color-text-muted: #94A3B8;
+  --color-text-inverse: #0F172A;
+
+  /* ─── Semantic ─── */
+  --color-success: #22C55E;
+  --color-success-bg: rgba(34, 197, 94, 0.16);
+  --color-warning: #F59E0B;
+  --color-warning-bg: rgba(245, 158, 11, 0.16);
+  --color-danger: #EF4444;
+  --color-danger-bg: rgba(239, 68, 68, 0.16);
+  --color-info: #38BDF8;
+  --color-info-bg: rgba(56, 189, 248, 0.16);
+
+  /* ─── Chart Palette ─── */
+  --chart-blue: #3B82F6;
+  --chart-cyan: #06B6D4;
+  --chart-purple: #8B5CF6;
+  --chart-pink: #EC4899;
+  --chart-orange: #F97316;
+  --chart-green: #22C55E;
+  --chart-yellow: #EAB308;
+  --chart-red: #EF4444;
+
+  /* ─── Borders & Dividers (Distinct, Solid Separation) ─── */
+  --color-border: #334155;
+  --color-border-hover: #475569;
+  --color-border-active: #3B82F6;
+  --color-divider: #1E293B;
+
+  /* ─── Elevation & Cards ─── */
+  --card-border-color: #334155;
+  --card-bg-solid: #1E293B;
+
+  /* ─── Shadows ─── */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 10px 24px rgba(0, 0, 0, 0.5);
+  --shadow-glow: 0 4px 20px rgba(59, 130, 246, 0.18);
+
+  /* ─── Banner Gradient ─── */
+  --banner-bg: linear-gradient(135deg, #172554 0%, #1E40AF 60%, #2563EB 100%);
+  --banner-text: #FFFFFF;
+  --banner-subtext: rgba(255, 255, 255, 0.85);
+}
