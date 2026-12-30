@@ -7,6 +7,7 @@ import sessionHandler from '../api/session.js';
 import updateHandler from '../api/update-data.js';
 import depositHandler from '../api/deposit-balance.js';
 import promaxHandler from '../api/kuponku-promax.js';
+import chatHandler from '../api/chat.js';
 import { configured, sendJson } from './dashboardAuth.js';
 import { redisConfigured } from './redisStore.js';
 
@@ -21,16 +22,17 @@ export function createDashboardServer({ dist = root, env = process.env, session 
       const pathname = new URL(req.url, 'http://localhost').pathname;
       if (pathname === '/healthz') return sendJson(res, 200, { ok: true });
       if (pathname.startsWith('/api/')) {
-        const handler = pathname === '/api/session' ? session : pathname === '/api/update-data' ? update : pathname === '/api/deposit-balance' ? deposit : pathname === '/api/kuponku-promax' ? promaxHandler : null;
+        const handler = pathname === '/api/session' ? session : pathname === '/api/update-data' ? update : pathname === '/api/deposit-balance' ? deposit : pathname === '/api/kuponku-promax' ? promaxHandler : pathname === '/api/chat' ? chatHandler : null;
         if (!handler) return sendJson(res, 404, { ok: false });
         // Render's edge supplies X-Forwarded-For. Never trust a caller's X-Real-IP.
         const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
         req.headers['x-real-ip'] = env.RENDER === 'true' && isIP(forwarded) ? forwarded : req.socket.remoteAddress;
+        const maxBody = pathname === '/api/chat' ? 32768 : 2048;
         const chunks = [];
         let size = 0;
         for await (const chunk of req) {
           size += chunk.length;
-          if (size > 2048) { sendJson(res, 413, { ok: false }); req.resume(); return; }
+          if (size > maxBody) { sendJson(res, 413, { ok: false }); req.resume(); return; }
           chunks.push(chunk);
         }
         req.body = Buffer.concat(chunks).toString('utf8');

@@ -1,0 +1,91 @@
+import { sessionUser, configured, sameOrigin, sendJson } from '../server/dashboardAuth.js';
+import { createRedisStore } from '../server/redisStore.js';
+import { classifyIntentHybrid, runChatTool } from '../server/chatTools.js';
+
+function parseChatBody(req) {
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) {
+    throw new Error('Gunakan JSON.');
+  }
+  const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+  if (!body || typeof body !== 'object') throw new Error('Permintaan tidak valid.');
+  const message = String(body.message || '').trim();
+  if (!message || message.length > 500) {
+    throw new Error('Pertanyaan harus diisi (maksimal 500 karakter).');
+  }
+  return { message };
+}
+
+export function createChatHandler({
+  env = process.env,
+  getStore = () => createRedisStore(env),
+  fetchImpl = fetch,
+  now = () => Date.now(),
+} = {}) {
+  return async (req, res) => {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      return sendJson(res, 405, { ok: false });
+    }
+    if (!configured(env)) {
+      return sendJson(res, 503, { ok: false, message: 'Akses dashboard belum dikonfigurasi.' });
+    }
+    const user = sessionUser(req, env, now());
+    if (!user) {
+      return sendJson(res, 401, { ok: false, message: 'Silakan masuk kembali.' });
+    }
+    if (!sameOrigin(req)) {
+      return sendJson(res, 403, { ok: false, message: 'Origin permintaan tidak diizinkan.' });
+    }
+
+    let message;
+    try {
+      ({ message } = parseChatBody(req));
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, message: error.message || 'Permintaan tidak valid.' });
+    }
+
+    let store;
+    let snapshot = null;
+    try {
+      store = getStore();
+      if (!await store.allow(`chat:${user.username}`, 20, 60)) {
+        res.setHeader('Retry-After', '60');
+        return sendJson(res, 429, { ok: false, message: 'Terlalu banyak pertanyaan. Tunggu sebentar lalu coba lagi.' });
+      }
+      snapshot = await store.read();
+    } catch (error) {
+      console.warn('[Ask AI] Redis unavailable:', error.message);
+    }
+
+    try {
+      const intentPayload = await classifyIntentHybrid(message, {
+        role: user.role,
+        env,
+        fetchImpl,
+        now: new Date(now()),
+      });
+      const result = await runChatTool(intentPayload, {
+        role: user.role,
+        snapshot,
+        env,
+        fetchImpl,
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        answer: result.answer,
+        source: result.source,
+        updatedAt: result.updatedAt,
+        intent: intentPayload.intent,
+        engine: intentPayload.engine,
+      });
+    } catch (error) {
+      console.error('[Ask AI]', error.message);
+      return sendJson(res, 500, {
+        ok: false,
+        message: 'Maaf, gagal memproses pertanyaan saat ini. Silakan coba lagi.',
+      });
+    }
+  };
+}
+
+export default createChatHandler();

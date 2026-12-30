@@ -104,7 +104,7 @@ function renderMessages() {
       ${msg.role === 'assistant' ? `<div class="ask-ai-avatar">${icon('sparkles')}</div>` : ''}
       <div class="ask-ai-bubble-wrap">
         <div class="ask-ai-bubble">${escapeHtml(msg.text).replace(/\n/g, '<br>')}</div>
-        <span class="ask-ai-time">${escapeHtml(msg.time)}</span>
+        <span class="ask-ai-time">${escapeHtml(msg.time)}${msg.meta ? ` · ${escapeHtml(msg.meta)}` : ''}</span>
       </div>
     </div>
   `).join('');
@@ -124,18 +124,7 @@ function renderMessages() {
   scrollToBottom();
 }
 
-function buildPreviewReply(query) {
-  const ctx = state.getContext?.() || {};
-  const role = getCurrentUser()?.role === 'performax_viewer' ? 'performax_viewer' : 'admin';
-  const scope = role === 'performax_viewer' ? 'Kuponku Performax' : 'Dashboard Advertising';
-  const updated = ctx.lastUpdatedAt
-    ? new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ctx.lastUpdatedAt))
-    : 'belum tersedia';
-
-  return `Pertanyaan diterima:\n"${query}"\n\nUI Ask AI sudah siap (cakupan: ${scope}, update data: ${updated}). Koneksi backend AI (/api/chat) belum diaktifkan pada branch UI ini.`;
-}
-
-function handleSend(rawText) {
+async function handleSend(rawText) {
   const text = String(rawText ?? inputEl?.value ?? '').trim();
   if (!text || state.isTyping) return;
 
@@ -148,13 +137,34 @@ function handleSend(rawText) {
   updateSendButton();
   renderMessages();
 
-  if (typingTimer) clearTimeout(typingTimer);
-  typingTimer = setTimeout(() => {
+  try {
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text }),
+      signal: AbortSignal.timeout(25000),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || !body.ok) {
+      throw new Error(body.message || `Gagal memproses pertanyaan (HTTP ${response.status}).`);
+    }
+    const engineLabel = body.engine ? String(body.engine) : '';
+    const sourceLabel = body.source ? String(body.source) : '';
+    const meta = [sourceLabel, engineLabel].filter(Boolean).join(' · ');
+    state.messages.push({ role: 'assistant', text: body.answer || 'Tidak ada jawaban.', time: formatTime(), meta });
+  } catch (error) {
+    state.messages.push({
+      role: 'assistant',
+      text: error.message || 'Gagal terhubung ke layanan Ask AI.',
+      time: formatTime(),
+      meta: 'Error',
+    });
+  } finally {
     state.isTyping = false;
-    state.messages.push({ role: 'assistant', text: buildPreviewReply(text), time: formatTime() });
     updateSendButton();
     renderMessages();
-  }, 550);
+  }
 }
 
 function clearChat() {
@@ -240,7 +250,7 @@ function ensureMounted() {
           ${icon('send')}
         </button>
       </div>
-      <div class="ask-ai-footnote">Mode preview UI · Siap dihubungkan ke /api/chat</div>
+      <div class="ask-ai-footnote">Hybrid Intent-Only · Data dihitung lokal di server</div>
     </footer>
   `;
 
