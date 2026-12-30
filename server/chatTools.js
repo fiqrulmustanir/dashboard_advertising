@@ -182,24 +182,40 @@ export function classifyIntentRuleBased(message, now = new Date()) {
 }
 
 function buildIntentPrompt(message, role) {
-  const allowed = role === 'performax_viewer'
-    ? ['promax_summary', 'help']
-    : ALLOWED_INTENTS;
+  const catalog = role === 'performax_viewer'
+    ? [
+        '- promax_summary: katalog brand atau campaign Kuponku Performax',
+        '- help: sapaan atau pertanyaan umum di luar data',
+      ]
+    : [
+        '- overview_summary: ringkasan/total revenue, omzet, usage, HPP, GOP, margin',
+        '- channel_summary: breakdown usage per channel (Kuponku, SMS, Medsos, WABA)',
+        '- top_brands: peringkat/daftar brand atau merchant berdasarkan usage',
+        '- sales_summary: peringkat/revenue per sales atau PIC',
+        '- outstanding_summary: tagihan belum bayar, tunggakan, overdue, piutang, bupot',
+        '- deposit_summary: saldo deposit atau account balance',
+        '- promax_summary: katalog brand atau campaign Kuponku Performax',
+        '- help: sapaan atau pertanyaan umum di luar data',
+      ];
   return [
-    'Kamu adalah router intent read-only untuk dashboard advertising.',
-    'Tugasmu HANYA mengklasifikasikan pertanyaan user ke JSON valid tanpa teks lain.',
-    `Daftar intent yang diizinkan: ${allowed.join(', ')}.`,
-    'Format JSON wajib: {"intent":"...","year":null,"months":[],"limit":5,"query":""}',
-    'Jangan mengarang angka. Jika bingung pilih "help".',
-    `Pertanyaan user: ${JSON.stringify(String(message || '').slice(0, 500))}`,
+    'Kamu adalah router intent read-only untuk dashboard advertising Bahasa Indonesia.',
+    'Balas HANYA JSON valid tanpa penjelasan.',
+    'Daftar intent:',
+    ...catalog,
+    'Format: {"intent":"...","year":null,"months":[],"limit":5,"query":""}',
+    `Pertanyaan: ${JSON.stringify(String(message || '').slice(0, 500))}`,
   ].join('\n');
 }
 
 function sanitizeIntentPayload(raw, role, message, now) {
   const fallback = classifyIntentRuleBased(message, now);
   if (!raw || typeof raw !== 'object') return fallback;
-  const intent = String(raw.intent || '').trim();
+  let intent = String(raw.intent || '').trim();
   if (!ALLOWED_INTENTS.includes(intent)) return fallback;
+  // Small local models (e.g. 0.5b) occasionally fall back to "help" on clear domain queries.
+  if (intent === 'help' && fallback.intent !== 'help') {
+    intent = fallback.intent;
+  }
   if (role === 'performax_viewer' && ADMIN_ONLY_INTENTS.has(intent)) {
     return { intent: 'promax_summary', year: null, months: [], limit: 5, query: '' };
   }
