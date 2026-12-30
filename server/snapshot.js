@@ -10,7 +10,7 @@ export function createSnapshot(data, now = new Date()) {
     updatedAt: now.toISOString(),
     payload: gzipSync(json).toString('base64'),
   };
-  // Keep a margin below Vercel's 4.5 MB response limit, including the JSON wrapper.
+  // Keep snapshot response payload bounded, including the JSON wrapper.
   if (Buffer.byteLength(JSON.stringify({ ok: true, snapshot })) > 4_000_000) {
     throw new Error('Snapshot melebihi batas pengiriman. Data sebelumnya dipertahankan.');
   }

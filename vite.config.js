@@ -5,7 +5,7 @@ import { localWorkbookAssets } from './server/localWorkbookAssets.js';
 // Keep the previous public/dist directories untouched for comparison and rollback.
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ''), ...process.env };
-  const remote = env.VERCEL === '1' || env.RENDER === 'true' || env.VITE_DATA_MODE === 'remote';
+  const remote = env.RENDER === 'true' || env.VITE_DATA_MODE === 'remote';
   return {
     define: { 'import.meta.env.VITE_REMOTE_DATA': JSON.stringify(String(remote)) },
     plugins: [manualSyncPlugin(), ...(remote ? [] : [localWorkbookAssets()]), ...(remote ? [{

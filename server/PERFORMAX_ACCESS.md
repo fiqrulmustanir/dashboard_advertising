@@ -1,4 +1,4 @@
-﻿# Akun khusus Kuponku Performax
+# Akun khusus Kuponku Performax
 
 Tambahkan dua variabel server (jangan gunakan awalan VITE_):
 
