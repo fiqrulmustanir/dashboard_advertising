@@ -19,7 +19,7 @@ const NAV_ITEMS = [
   { id: 'promax', labelKey: 'nav.promax', active: false },
 ];
 
-export function createSidebar(onToggle, onNavigate) {
+export function createSidebar(onToggle, onNavigate, onOpenAi) {
   const sidebar = document.createElement('aside');
   sidebar.className = 'sidebar';
   sidebar.id = 'app-sidebar';
@@ -47,11 +47,27 @@ export function createSidebar(onToggle, onNavigate) {
 
     </nav>
 
-    <div class="sidebar-toggle" id="sidebar-toggle" title="${tr('Tutup menu')}">
-      <span class="sidebar-toggle-icon" id="toggle-icon">«</span>
-      <span class="sidebar-toggle-text">${t('nav.collapse')}</span>
+    <div class="sidebar-bottom">
+      <button type="button" class="sidebar-ai-btn" id="sidebar-ask-ai-btn" title="Ask AI" aria-label="Ask AI" aria-expanded="false">
+        <span class="sidebar-ai-icon">${icon('sparkles')}</span>
+        <span class="sidebar-ai-text">Ask AI</span>
+        <span class="sidebar-ai-badge">Beta</span>
+      </button>
+
+      <div class="sidebar-toggle" id="sidebar-toggle" title="${tr('Tutup menu')}">
+        <span class="sidebar-toggle-icon" id="toggle-icon">«</span>
+        <span class="sidebar-toggle-text">${t('nav.collapse')}</span>
+      </div>
     </div>
   `;
+
+  // Ask AI button
+  const aiBtn = sidebar.querySelector('#sidebar-ask-ai-btn');
+  if (aiBtn) {
+    aiBtn.addEventListener('click', () => {
+      if (onOpenAi) onOpenAi();
+    });
+  }
 
   // Toggle collapse
   const toggleBtn = sidebar.querySelector('#sidebar-toggle');

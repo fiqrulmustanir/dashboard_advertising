@@ -4,6 +4,7 @@ import './styles/workspace.css';
 import './styles/channel.css';
 import './styles/promax.css';
 import './styles/interactions.css';
+import './styles/askAi.css';
 
 import { tr, setLanguage, getLanguage, t } from './utils/i18n.js';
 import { initTheme } from './utils/theme.js';
@@ -17,6 +18,7 @@ import { computeChannelMetrics } from './services/channelMetrics.js';
 import { extractChannelPeriodOptions } from './services/brandIndexer.js';
 import { dashboardHref, parseDashboardHash } from './services/dashboardRoute.js';
 import { createSidebar, setActiveNavItem } from './components/Sidebar.js';
+import { initAskAiWidget, toggleAskAiWindow } from './components/AskAiWidget.js';
 import { createTopbar, updateTopbarDataState } from './components/Topbar.js';
 import { createFilterBar, getDefaultFilters } from './components/FilterBar.js';
 import { createKpiGrid, updateKpiGrid } from './components/KpiCard.js';
@@ -248,9 +250,16 @@ function renderApp() {
       if (mainContainer) mainContainer.classList.toggle('sidebar-collapsed', isCollapsed);
     },
     pageId => navigateToPage(pageId),
+    () => toggleAskAiWindow(),
   );
   app.appendChild(sidebar);
   setActiveNavItem(appState.activePage);
+  initAskAiWidget({
+    getContext: () => ({
+      activePage: appState.activePage,
+      lastUpdatedAt: appState.lastUpdatedAt,
+    }),
+  });
 
   const mainContainer = document.createElement('div');
   mainContainer.className = 'main-container';
