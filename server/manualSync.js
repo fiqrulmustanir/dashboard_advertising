@@ -111,7 +111,7 @@ export function createManualSyncMiddleware(root, execute = execFile, env = proce
       try {
         const snapshot = loadLocalSnapshot();
         const intentPayload = await classifyIntentHybrid(message, { role: user.role, env });
-        const result = await runChatTool(intentPayload, { role: user.role, snapshot, env });
+        const result = await runChatTool(intentPayload, { role: user.role, snapshot, env, rawMessage: message });
         return send(200, {
           ok: true,
           answer: result.answer,

@@ -39,6 +39,10 @@ export const ALLOWED_INTENTS = [
   'sales_summary',
   'outstanding_summary',
   'deposit_summary',
+  'payment_method_summary',
+  'belum_ada_report',
+  'bak_campaign',
+  'entity_lookup',
   'promax_summary',
   'help',
 ];
@@ -50,10 +54,57 @@ const ADMIN_ONLY_INTENTS = new Set([
   'sales_summary',
   'outstanding_summary',
   'deposit_summary',
+  'payment_method_summary',
+  'belum_ada_report',
+  'bak_campaign',
+  'entity_lookup',
 ]);
 
 let cachedSnapshotVersion = null;
 let cachedSnapshotData = null;
+let cachedEntityIndexVersion = null;
+let cachedEntityIndex = null;
+
+function getEntityIndex(data, version) {
+  if (cachedEntityIndexVersion === version && cachedEntityIndex) return cachedEntityIndex;
+  const counts = new Map();
+  const add = (raw) => {
+    const val = String(raw || '').trim().replace(/\s+/g, ' ');
+    if (val.length < 3) return;
+    const norm = val.toLowerCase();
+    // Ignore generic noise tokens
+    if (/^(n\/a|none|null|total|all|paid|done|yes|no|sms|waba|medsos|kuponku|regular|broadcast|active|inactive|pending|deposit|prepaid)$/i.test(norm)) return;
+    if (!counts.has(norm)) counts.set(norm, { label: val, count: 0 });
+    counts.get(norm).count++;
+  };
+  for (const key of ['rekap', 'kuponkuChannel', 'sms', 'medsos', 'waba', 'belumAdaReport', 'bakCampaign', 'outstanding']) {
+    for (const row of data[key] || []) {
+      add(row.brand);
+      add(row.nama_merchant);
+      add(row.nama_perusahaan);
+    }
+  }
+  // Sort longest first so "burger king indonesia" wins over "burger"
+  cachedEntityIndex = [...counts.entries()]
+    .map(([norm, info]) => ({ norm, label: info.label, count: info.count }))
+    .sort((a, b) => b.norm.length - a.norm.length || b.count - a.count);
+  cachedEntityIndexVersion = version;
+  return cachedEntityIndex;
+}
+
+export function findEntityInMessage(message, data, version) {
+  if (!message || !data) return null;
+  const lower = String(message).toLowerCase().replace(/\s+/g, ' ');
+  const index = getEntityIndex(data, version);
+  for (const entry of index) {
+    // Word-boundary check so short names don't match inside unrelated words
+    const escaped = entry.norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(lower)) {
+      return entry.label;
+    }
+  }
+  return null;
+}
 
 export function decodeServerSnapshot(snapshot) {
   if (snapshot?.format === 'raw-v1' && snapshot?.data) {
@@ -164,6 +215,15 @@ export function classifyIntentRuleBased(message, now = new Date()) {
   }
   if (/\b(deposit|saldo|balance|account\s+balance)\b/.test(lower)) {
     return { intent: 'deposit_summary', ...period, limit, query: '' };
+  }
+  if (/\b(payment\s*method|metode\s*bayar|metode\s*pembayaran|cara\s*bayar|status\s*payment|status\s*pembayaran|prepaid|postpaid|credit\s*limit)\b/.test(lower)) {
+    return { intent: 'payment_method_summary', ...period, limit, query: '' };
+  }
+  if (/\bbelum\s+ada\s+report\b|\bbelum\s+report\b|\bstatus\s+report\b/.test(lower)) {
+    return { intent: 'belum_ada_report', ...period, limit, query: '' };
+  }
+  if (/\bbak\s+campaign\b|\bapproval\s+bak\b|\bstatus\s+bak\b/.test(lower)) {
+    return { intent: 'bak_campaign', ...period, limit, query: '' };
   }
   if (/\b(outstanding|tunggakan|piutang|overdue|belum\s+bayar|jatuh\s+tempo|bupot)\b/.test(lower)) {
     return { intent: 'outstanding_summary', ...period, limit, query: '' };
@@ -506,15 +566,205 @@ async function handlePromax(env, requestImpl) {
   };
 }
 
+function matchesEntity(row, needle) {
+  const q = String(needle || '').trim().toLowerCase();
+  if (!q) return false;
+  return ['brand', 'nama_merchant', 'nama_perusahaan', 'company', 'sales'].some(field =>
+    String(row?.[field] || '').toLowerCase().includes(q)
+  );
+}
+
+function matchesPeriod(row, params) {
+  if (params.year && Number(row?.year) !== Number(params.year)) return false;
+  if (params.months?.length && !params.months.includes(Number(row?.month))) return false;
+  return true;
+}
+
+function countField(rows, field) {
+  const map = new Map();
+  for (const r of rows) {
+    const val = String(r?.[field] || '').trim() || '(Kosong)';
+    map.set(val, (map.get(val) || 0) + 1);
+  }
+  return [...map.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+function handlePaymentMethod(data, params, updatedAt, entityFilter = '') {
+  const periodLabel = describePeriod(params);
+  const kcRows = (data.kuponkuChannel || []).filter(r => matchesPeriod(r, params) && (!entityFilter || matchesEntity(r, entityFilter)));
+  const rekapRows = (data.rekap || []).filter(r => matchesPeriod(r, params) && (!entityFilter || matchesEntity(r, entityFilter)));
+  const smsRows = (data.sms || []).filter(r => matchesPeriod(r, params) && (!entityFilter || matchesEntity(r, entityFilter)));
+
+  const pmCounts = new Map();
+  for (const r of kcRows) {
+    const pm = String(r.payment_method || '').trim() || '(Kosong)';
+    if (!pmCounts.has(pm)) pmCounts.set(pm, { count: 0, total: 0 });
+    const entry = pmCounts.get(pm);
+    entry.count++;
+    entry.total += Number(r.nominal || r.total || r.budget || 0);
+  }
+  const rekapStatus = countField(rekapRows, 'status_payment');
+  const smsStatus = countField(smsRows, 'status_payment');
+
+  const lines = [
+    entityFilter
+      ? `Payment Method & Status Pembayaran — ${entityFilter} (${periodLabel})`
+      : `Ringkasan Payment Method & Status Pembayaran (${periodLabel})`,
+  ];
+
+  if (pmCounts.size) {
+    lines.push('', '• Kuponku Channel (payment_method):');
+    for (const [pm, info] of [...pmCounts.entries()].sort((a, b) => b[1].count - a[1].count)) {
+      lines.push(`  - ${pm}: ${formatNumber(info.count)} baris${info.total ? ` (${formatRupiah(info.total)})` : ''}`);
+    }
+  } else {
+    lines.push('', '• Kuponku Channel: tidak ada baris payment_method yang cocok.');
+  }
+
+  if (rekapStatus.length) {
+    lines.push('', '• Status Payment di REKAP:');
+    for (const [st, cnt] of rekapStatus) lines.push(`  - ${st}: ${formatNumber(cnt)} baris`);
+  }
+  if (smsStatus.length) {
+    lines.push('', '• Status Payment di SMS:');
+    for (const [st, cnt] of smsStatus) lines.push(`  - ${st}: ${formatNumber(cnt)} baris`);
+  }
+
+  lines.push('', `Sumber data: Snapshot SharePoint (update: ${formatDateTimeId(updatedAt)}).`);
+  return { source: 'Snapshot SharePoint (Semua Sheet)', updatedAt, answer: lines.join('\n') };
+}
+
+function handleBelumAdaReport(data, params, updatedAt) {
+  const rows = (data.belumAdaReport || []).filter(r => matchesPeriod(r, params));
+  const periodLabel = describePeriod(params);
+  if (!rows.length) {
+    return { source: 'Snapshot Redis (BELUM ADA REPORT)', updatedAt, answer: `Tidak ada data Belum Ada Report untuk periode ${periodLabel}.` };
+  }
+  const pipeline = rows.reduce((sum, r) => sum + (Number(r.nominal_pipeline) || 0), 0);
+  const top = [...rows].sort((a, b) => (Number(b.nominal_pipeline) || 0) - (Number(a.nominal_pipeline) || 0)).slice(0, params.limit || 5);
+  return {
+    source: 'Snapshot Redis (BELUM ADA REPORT)',
+    updatedAt,
+    answer: [
+      `Ringkasan Belum Ada Report — ${periodLabel}`,
+      `• Jumlah item: ${formatNumber(rows.length)}`,
+      `• Total nominal pipeline: ${formatRupiah(pipeline)}`,
+      '',
+      `Top ${top.length}:`,
+      ...top.map((r, i) => `${i + 1}. ${r.brand || r.nama_perusahaan || '-'} (${r.provider || '-'}) — ${formatRupiah(r.nominal_pipeline)} | ${r.status_report || '-'}`),
+      '',
+      `Sumber data: Snapshot SharePoint (update: ${formatDateTimeId(updatedAt)}).`,
+    ].join('\n'),
+  };
+}
+
+function handleBakCampaign(data, params, updatedAt) {
+  const rows = (data.bakCampaign || []).filter(r => matchesPeriod(r, params));
+  const periodLabel = describePeriod(params);
+  if (!rows.length) {
+    return { source: 'Snapshot Redis (BAK CAMPAIGN)', updatedAt, answer: `Tidak ada data BAK Campaign untuk periode ${periodLabel}.` };
+  }
+  const statuses = countField(rows, 'status_approval_bak');
+  return {
+    source: 'Snapshot Redis (BAK CAMPAIGN)',
+    updatedAt,
+    answer: [
+      `Ringkasan BAK Campaign — ${periodLabel}`,
+      `• Jumlah item: ${formatNumber(rows.length)}`,
+      ...(statuses.length ? ['', 'Status approval BAK:', ...statuses.slice(0, 6).map(([s, c]) => `  - ${s}: ${formatNumber(c)} baris`)] : []),
+      '',
+      `Sumber data: Snapshot SharePoint (update: ${formatDateTimeId(updatedAt)}).`,
+    ].join('\n'),
+  };
+}
+
+function handleEntityLookup(data, params, entity, updatedAt) {
+  const periodLabel = describePeriod(params);
+  const rekapRows = (data.rekap || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+  const kcRows = (data.kuponkuChannel || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+  const smsRows = (data.sms || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+  const medsosRows = (data.medsos || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+  const wabaRows = (data.waba || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+  const outRows = (data.outstanding || []).filter(r => matchesEntity(r, entity));
+  const barRows = (data.belumAdaReport || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+
+  const totalMatches = rekapRows.length + kcRows.length + smsRows.length + medsosRows.length + wabaRows.length + outRows.length + barRows.length;
+  if (!totalMatches) {
+    return {
+      source: 'Snapshot SharePoint (Semua Sheet)',
+      updatedAt,
+      answer: `Tidak ditemukan data untuk "${entity}" pada periode ${periodLabel}. Coba sebut tanpa tahun atau cek ejaan nama brand.`,
+    };
+  }
+
+  const lines = [`Ringkasan Lengkap: ${entity} — ${periodLabel}`];
+
+  // Payment method (kuponkuChannel)
+  if (kcRows.length) {
+    const pmCounts = new Map();
+    for (const r of kcRows) {
+      const pm = String(r.payment_method || '').trim() || '(Kosong)';
+      pmCounts.set(pm, (pmCounts.get(pm) || 0) + 1);
+    }
+    const kcNominal = kcRows.reduce((s, r) => s + (Number(r.nominal) || 0), 0);
+    lines.push('', `• Kuponku (${formatNumber(kcRows.length)} campaign, nominal ${formatRupiah(kcNominal)}):`);
+    lines.push(`  Payment method: ${[...pmCounts.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} (${v})`).join(', ')}`);
+    const bakStatuses = countField(kcRows, 'status_approval_bak');
+    if (bakStatuses.length) {
+      lines.push(`  Status BAK: ${bakStatuses.slice(0, 4).map(([k, v]) => `${k} (${v})`).join(', ')}`);
+    }
+  }
+
+  // Rekap invoice & status payment
+  if (rekapRows.length) {
+    const rev = rekapRows.reduce((s, r) => s + (Number(r.revenue_dpp) || 0), 0);
+    const pay = countField(rekapRows, 'status_payment');
+    const subs = countField(rekapRows, 'sub_produk');
+    const sales = countField(rekapRows, 'sales').filter(([k]) => k !== '(Kosong)');
+    lines.push('', `• REKAP Invoice (${formatNumber(rekapRows.length)} baris, DPP ${formatRupiah(rev)}):`);
+    lines.push(`  Status payment: ${pay.map(([k, v]) => `${k} (${v})`).join(', ')}`);
+    if (subs.length) lines.push(`  Sub produk: ${subs.slice(0, 4).map(([k, v]) => `${k} (${v})`).join(', ')}`);
+    if (sales.length) lines.push(`  Sales: ${sales.slice(0, 4).map(([k]) => k).join(', ')}`);
+  }
+
+  // Other channels
+  if (smsRows.length) {
+    const total = smsRows.reduce((s, r) => s + (Number(r.total) || 0), 0);
+    const pay = countField(smsRows, 'status_payment');
+    lines.push('', `• SMS: ${formatNumber(smsRows.length)} baris, usage ${formatRupiah(total)} | status: ${pay.map(([k, v]) => `${k} (${v})`).join(', ')}`);
+  }
+  if (medsosRows.length) {
+    const total = medsosRows.reduce((s, r) => s + (Number(r.total_usage) || 0), 0);
+    lines.push('', `• Medsos: ${formatNumber(medsosRows.length)} baris, usage ${formatRupiah(total)}`);
+  }
+  if (wabaRows.length) {
+    const total = wabaRows.reduce((s, r) => s + (Number(r.total_price) || 0), 0);
+    lines.push('', `• WABA: ${formatNumber(wabaRows.length)} baris, usage ${formatRupiah(total)}`);
+  }
+  if (barRows.length) {
+    const pipe = barRows.reduce((s, r) => s + (Number(r.nominal_pipeline) || 0), 0);
+    lines.push('', `• Belum Ada Report: ${formatNumber(barRows.length)} baris (pipeline ${formatRupiah(pipe)})`);
+  }
+  if (outRows.length) {
+    const total = outRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    lines.push('', `• Outstanding (> 60 hari): ${formatNumber(outRows.length)} tagihan (${formatRupiah(total)})`);
+  }
+
+  lines.push('', `Sumber data: Snapshot SharePoint — Semua Sheet (update: ${formatDateTimeId(updatedAt)}).`);
+  return { source: 'Snapshot SharePoint (Semua Sheet)', updatedAt, answer: lines.join('\n') };
+}
+
 function handleHelp(role, updatedAt) {
   const tips = role === 'performax_viewer'
     ? ['• "Ringkasan katalog Kuponku Performax"']
     : [
-        '• "Ringkasan revenue bulan ini" / "Ringkasan 2025"',
+        '• "Ringkasan revenue bulan ini" / "Ringkasan 2026"',
         '• "Usage per channel bulan lalu"',
         '• "Top 5 brand berdasarkan usage"',
+        '• "Payment method Burger King di 2026"',
         '• "Top sales berdasarkan revenue"',
         '• "Daftar outstanding terbesar"',
+        '• "Belum ada report bulan ini"',
         '• "Cek saldo deposit terbaru"',
         '• "Ringkasan Kuponku Performax"',
       ];
@@ -522,13 +772,13 @@ function handleHelp(role, updatedAt) {
     source: 'Asisten Lokal',
     updatedAt,
     answer: [
-      'Aku bisa bantu menjawab dari data dashboard berikut:',
+      'Aku bisa bantu menjawab dari semua data dashboard berikut:',
       ...tips,
     ].join('\n'),
   };
 }
 
-export async function runChatTool(intentPayload, { role = 'admin', snapshot = null, env = process.env, fetchImpl = fetch } = {}) {
+export async function runChatTool(intentPayload, { role = 'admin', snapshot = null, env = process.env, fetchImpl = fetch, rawMessage = '' } = {}) {
   if (role === 'performax_viewer' && ADMIN_ONLY_INTENTS.has(intentPayload.intent)) {
     return {
       source: 'Kontrol Akses (RBAC)',
@@ -537,31 +787,43 @@ export async function runChatTool(intentPayload, { role = 'admin', snapshot = nu
     };
   }
 
-  if (intentPayload.intent === 'help') {
-    return handleHelp(role, snapshot?.updatedAt || null);
-  }
   if (intentPayload.intent === 'promax_summary') {
     return handlePromax(env, fetchImpl);
   }
   if (intentPayload.intent === 'deposit_summary') {
     return handleDeposit(env, fetchImpl);
   }
-
   if (!snapshot) {
+    if (intentPayload.intent === 'help') return handleHelp(role, null);
     return {
       source: 'Snapshot Redis',
       updatedAt: null,
-      answer: 'Snapshot data belum tersedia di Redis. Klik tombol perbarui data di dashboard terlebih dahulu.',
+      answer: 'Snapshot data belum tersedia. Klik tombol perbarui data di dashboard terlebih dahulu.',
     };
   }
 
-  const { data, updatedAt } = decodeServerSnapshot(snapshot);
+  const { data, updatedAt, version } = decodeServerSnapshot(snapshot);
+  const detectedEntity = role === 'admin'
+    ? (intentPayload.query || findEntityInMessage(rawMessage, data, version))
+    : null;
+
+  // Auto-route entity questions (e.g. "burger king di 2026 bagaimana payment methodnya") across ALL sheets
+  if (detectedEntity && ['help', 'entity_lookup', 'payment_method_summary', 'overview_summary', 'top_brands'].includes(intentPayload.intent)) {
+    if (intentPayload.intent === 'payment_method_summary' || /\b(payment\s*method|metode\s*bayar|metode\s*pembayaran|cara\s*bayar)\b/i.test(rawMessage)) {
+      return handlePaymentMethod(data, intentPayload, updatedAt, detectedEntity);
+    }
+    return handleEntityLookup(data, intentPayload, detectedEntity, updatedAt);
+  }
+
   switch (intentPayload.intent) {
     case 'overview_summary': return handleOverview(data, intentPayload, updatedAt);
     case 'channel_summary': return handleChannels(data, intentPayload, updatedAt);
     case 'top_brands': return handleTopBrands(data, intentPayload, updatedAt);
     case 'sales_summary': return handleSales(data, intentPayload, updatedAt);
     case 'outstanding_summary': return handleOutstanding(data, intentPayload, updatedAt);
+    case 'payment_method_summary': return handlePaymentMethod(data, intentPayload, updatedAt);
+    case 'belum_ada_report': return handleBelumAdaReport(data, intentPayload, updatedAt);
+    case 'bak_campaign': return handleBakCampaign(data, intentPayload, updatedAt);
     default: return handleHelp(role, updatedAt);
   }
 }

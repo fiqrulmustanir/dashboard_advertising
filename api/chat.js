@@ -69,6 +69,7 @@ export function createChatHandler({
         snapshot,
         env,
         fetchImpl,
+        rawMessage: message,
       });
       return sendJson(res, 200, {
         ok: true,
