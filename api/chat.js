@@ -12,7 +12,13 @@ function parseChatBody(req) {
   if (!message || message.length > 500) {
     throw new Error('Pertanyaan harus diisi (maksimal 500 karakter).');
   }
-  return { message };
+  const history = Array.isArray(body.history)
+    ? body.history
+        .slice(-6)
+        .filter(item => item && (item.role === 'user' || item.role === 'assistant'))
+        .map(item => ({ role: item.role, text: String(item.text || '').slice(0, 300) }))
+    : [];
+  return { message, history };
 }
 
 export function createChatHandler({
@@ -38,8 +44,9 @@ export function createChatHandler({
     }
 
     let message;
+    let history;
     try {
-      ({ message } = parseChatBody(req));
+      ({ message, history } = parseChatBody(req));
     } catch (error) {
       return sendJson(res, 400, { ok: false, message: error.message || 'Permintaan tidak valid.' });
     }
@@ -63,6 +70,7 @@ export function createChatHandler({
         env,
         fetchImpl,
         now: new Date(now()),
+        history,
       });
       const result = await runChatTool(intentPayload, {
         role: user.role,
@@ -70,6 +78,7 @@ export function createChatHandler({
         env,
         fetchImpl,
         rawMessage: message,
+        history,
       });
       return sendJson(res, 200, {
         ok: true,

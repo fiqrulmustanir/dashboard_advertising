@@ -128,6 +128,10 @@ async function handleSend(rawText) {
   const text = String(rawText ?? inputEl?.value ?? '').trim();
   if (!text || state.isTyping) return;
 
+  const history = state.messages
+    .slice(-6)
+    .map(m => ({ role: m.role, text: String(m.text || '').slice(0, 300) }));
+
   state.messages.push({ role: 'user', text, time: formatTime() });
   if (inputEl) {
     inputEl.value = '';
@@ -142,7 +146,7 @@ async function handleSend(rawText) {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text }),
+      body: JSON.stringify({ message: text, history }),
       signal: AbortSignal.timeout(25000),
     });
     const body = await response.json().catch(() => ({}));

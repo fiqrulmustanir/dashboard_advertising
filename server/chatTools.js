@@ -32,6 +32,25 @@ const MONTH_NAMES_ID = [
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
 ];
 
+const QUERYABLE_DATASETS = {
+  rekap: { label: 'REKAP Invoice', defaultMetric: 'revenue_dpp', fields: ['brand', 'sales', 'provider', 'sub_produk', 'status_payment', 'status_bukpot', 'month', 'year'] },
+  kuponkuChannel: { label: 'Kuponku Channel', defaultMetric: 'nominal', fields: ['brand', 'sales', 'provider', 'payment_method', 'status', 'status_approval_bak', 'month', 'year'] },
+  sms: { label: 'SMS', defaultMetric: 'total', fields: ['brand', 'sales', 'provider', 'type', 'status_payment', 'month', 'year'] },
+  medsos: { label: 'Medsos', defaultMetric: 'total_usage', fields: ['brand', 'sales', 'provider', 'placement', 'goals', 'status_campaign', 'month', 'year'] },
+  waba: { label: 'WABA', defaultMetric: 'total_price', fields: ['brand', 'sales', 'provider', 'type', 'month', 'year'] },
+  hpp: { label: 'HPP', defaultMetric: 'hpp', fields: ['sub_product', 'bulan', 'tahun'] },
+  belumAdaReport: { label: 'Belum Ada Report', defaultMetric: 'nominal_pipeline', fields: ['brand', 'provider', 'status_report', 'status_approval_bak', 'month', 'year'] },
+  bakCampaign: { label: 'BAK Campaign', defaultMetric: 'nominal', fields: ['brand', 'provider', 'status_approval_bak', 'month', 'year'] },
+  outstanding: { label: 'Outstanding (> 60 hari)', defaultMetric: 'amount', fields: ['brand', 'company', 'sales', 'status', 'overdue'] },
+  bupot: { label: 'Bupot', defaultMetric: 'dpp', fields: ['sales', 'tax', 'invoice'] },
+};
+
+const NUMERIC_METRICS = new Set([
+  'revenue_dpp', 'total_revenue', 'nominal', 'budget', 'total', 'total_usage',
+  'total_price', 'hpp', 'nominal_pipeline', 'amount', 'dpp', 'ppn', 'pph',
+  'broadcast_success', 'report_sistem', 'jumlah_sms', 'impression', 'terkirim_sistem',
+]);
+
 export const ALLOWED_INTENTS = [
   'overview_summary',
   'top_brands',
@@ -43,6 +62,8 @@ export const ALLOWED_INTENTS = [
   'belum_ada_report',
   'bak_campaign',
   'entity_lookup',
+  'compare_brands',
+  'query_table',
   'promax_summary',
   'help',
 ];
@@ -58,12 +79,80 @@ const ADMIN_ONLY_INTENTS = new Set([
   'belum_ada_report',
   'bak_campaign',
   'entity_lookup',
+  'compare_brands',
+  'query_table',
+]);
+
+const STOPWORDS = new Set([
+  'di', 'ke', 'dari', 'dan', 'atau', 'yang', 'untuk', 'pada', 'dengan', 'ini', 'itu',
+  'apa', 'siapa', 'mana', 'kapan', 'berapa', 'bagaimana', 'gimana', 'tolong', 'cek',
+  'cari', 'tampilkan', 'lihat', 'list', 'daftar', 'ringkasan', 'summary', 'overview',
+  'total', 'top', 'terbesar', 'tertinggi', 'terbanyak', 'terendah', 'paling', 'besar',
+  'tinggi', 'banyak', 'bandingkan', 'compare', 'vs', 'versus', 'lawan', 'dengan',
+  'kalau', 'jika', 'bulan', 'tahun', 'periode', 'semua', 'data', 'brand', 'merchant',
+  'perusahaan', 'sales', 'pic', 'channel', 'kanal', 'revenue', 'omzet', 'usage',
+  'hpp', 'gop', 'margin', 'payment', 'method', 'metode', 'bayar', 'pembayaran',
+  'status', 'outstanding', 'tunggakan', 'overdue', 'deposit', 'saldo', 'balance',
+  'report', 'belum', 'ada', 'bak', 'campaign', 'kuponku', 'promax', 'performax',
+  'sms', 'medsos', 'waba', 'bupot', 'invoice', 'rekap', 'saat', 'nya', 'methodnya',
+  'brandnya', 'salesnya', 'statusnya', 'harganya', 'angkanya', 'dong', 'ya', 'yah',
+  'mas', 'bro', 'min', 'admin', 'bisa', 'mau', 'minta', 'ada', 'yang', 'lain',
+  ...Object.keys(MONTH_ALIASES),
 ]);
 
 let cachedSnapshotVersion = null;
 let cachedSnapshotData = null;
 let cachedEntityIndexVersion = null;
 let cachedEntityIndex = null;
+
+// ─── Fuzzy Matching Helpers (Levenshtein Distance) ───
+
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  const prev = new Array(n + 1);
+  const curr = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= n; j++) prev[j] = curr[j];
+  }
+  return prev[n];
+}
+
+function similarity(a, b) {
+  const maxLen = Math.max(a.length, b.length);
+  if (!maxLen) return 1;
+  return 1 - levenshtein(a, b) / maxLen;
+}
+
+function tokenizeQuery(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function fuzzyHasWord(tokens, keywords, minSim = 0.78) {
+  for (const token of tokens) {
+    if (token.length < 3) continue;
+    for (const kw of keywords) {
+      if (token === kw) return true;
+      if (Math.abs(token.length - kw.length) <= 2 && kw.length >= 4 && similarity(token, kw) >= minSim) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 function getEntityIndex(data, version) {
   if (cachedEntityIndexVersion === version && cachedEntityIndex) return cachedEntityIndex;
@@ -72,8 +161,7 @@ function getEntityIndex(data, version) {
     const val = String(raw || '').trim().replace(/\s+/g, ' ');
     if (val.length < 3) return;
     const norm = val.toLowerCase();
-    // Ignore generic noise tokens
-    if (/^(n\/a|none|null|total|all|paid|done|yes|no|sms|waba|medsos|kuponku|regular|broadcast|active|inactive|pending|deposit|prepaid)$/i.test(norm)) return;
+    if (/^(n\/a|none|null|total|all|paid|done|yes|no|sms|waba|medsos|kuponku|regular|broadcast|active|inactive|pending|deposit|prepaid|credit limit|unknown|portal)$/i.test(norm)) return;
     if (!counts.has(norm)) counts.set(norm, { label: val, count: 0 });
     counts.get(norm).count++;
   };
@@ -84,24 +172,91 @@ function getEntityIndex(data, version) {
       add(row.nama_perusahaan);
     }
   }
-  // Sort longest first so "burger king indonesia" wins over "burger"
   cachedEntityIndex = [...counts.entries()]
-    .map(([norm, info]) => ({ norm, label: info.label, count: info.count }))
+    .map(([norm, info]) => ({
+      norm,
+      label: info.label,
+      count: info.count,
+      wordCount: norm.split(/\s+/).length,
+    }))
     .sort((a, b) => b.norm.length - a.norm.length || b.count - a.count);
   cachedEntityIndexVersion = version;
   return cachedEntityIndex;
 }
 
-export function findEntityInMessage(message, data, version) {
-  if (!message || !data) return null;
+export function findEntitiesInMessage(message, data, version, maxResults = 2) {
+  if (!message || !data) return [];
   const lower = String(message).toLowerCase().replace(/\s+/g, ' ');
   const index = getEntityIndex(data, version);
+  const found = [];
+  const usedRanges = [];
+
+  // Pass 1: exact word-boundary matches (longest first)
   for (const entry of index) {
-    // Word-boundary check so short names don't match inside unrelated words
+    if (found.length >= maxResults) break;
     const escaped = entry.norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(lower)) {
-      return entry.label;
+    const match = lower.match(new RegExp(`(?:^|[^a-z0-9])(${escaped})(?:$|[^a-z0-9])`, 'i'));
+    if (match) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (usedRanges.some(([s, e]) => !(end <= s || start >= e))) continue;
+      usedRanges.push([start, end]);
+      found.push({ label: entry.label, matched: match[1], exact: true, score: 1 });
     }
+  }
+  if (found.length >= maxResults) return found;
+
+  // Pass 2: fuzzy n-gram matching for typos (e.g. "burgr king", "indomret", "burger kng")
+  const tokens = tokenizeQuery(message);
+  const candidates = [];
+  for (let n = 1; n <= Math.min(3, tokens.length); n++) {
+    for (let i = 0; i <= tokens.length - n; i++) {
+      const slice = tokens.slice(i, i + n);
+      if (slice.every(t => STOPWORDS.has(t) || /^\d+$/.test(t) || t.length < 3)) continue;
+      // Trim leading/trailing stopwords so "di burger kng" -> "burger kng"
+      if (STOPWORDS.has(slice[0]) || STOPWORDS.has(slice[slice.length - 1])) continue;
+      const phrase = slice.join(' ');
+      if (phrase.length < 4) continue;
+      candidates.push({ phrase, wordCount: n });
+    }
+  }
+
+  const scored = [];
+  for (const cand of candidates) {
+    let best = null;
+    for (const entry of index) {
+      if (found.some(f => f.label.toLowerCase() === entry.norm)) continue;
+      if (Math.abs(entry.wordCount - cand.wordCount) > 1) continue;
+      if (Math.abs(entry.norm.length - cand.phrase.length) > Math.max(2, Math.floor(entry.norm.length * 0.3))) continue;
+      const score = similarity(cand.phrase, entry.norm);
+      const minThreshold = entry.norm.length <= 5 ? 0.8 : 0.72;
+      if (score >= minThreshold && (!best || score > best.score || (score === best.score && entry.count > best.count))) {
+        best = { label: entry.label, matched: cand.phrase, exact: false, score, count: entry.count };
+      }
+    }
+    if (best) scored.push(best);
+  }
+
+  scored.sort((a, b) => b.score - a.score || b.count - a.count);
+  for (const item of scored) {
+    if (found.length >= maxResults) break;
+    if (found.some(f => f.label.toLowerCase() === item.label.toLowerCase())) continue;
+    found.push({ label: item.label, matched: item.matched, exact: false, score: item.score });
+  }
+
+  return found;
+}
+
+export function findEntityInMessage(message, data, version) {
+  return findEntitiesInMessage(message, data, version, 1)[0]?.label || null;
+}
+
+function findEntityFromHistory(history, data, version) {
+  if (!Array.isArray(history) || !history.length) return null;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const text = String(history[i]?.text || '');
+    const hit = findEntitiesInMessage(text, data, version, 1)[0];
+    if (hit) return { ...hit, fromHistory: true };
   }
   return null;
 }
@@ -179,9 +334,7 @@ function extractPeriodFromText(text, now = new Date()) {
     year = year ?? current.year - 1;
   } else {
     for (const [alias, num] of Object.entries(MONTH_ALIASES)) {
-      if (new RegExp(`\\b${alias}\\b`, 'i').test(lower)) {
-        months.push(num);
-      }
+      if (new RegExp(`\\b${alias}\\b`, 'i').test(lower)) months.push(num);
     }
     months = [...new Set(months)].sort((a, b) => a - b);
   }
@@ -190,7 +343,7 @@ function extractPeriodFromText(text, now = new Date()) {
 }
 
 function extractLimit(text, fallback = 5) {
-  const match = String(text || '').toLowerCase().match(/\btop\s*(\d{1,2})\b|\b(\d{1,2})\s*(besar|terbesar|teratas)\b/);
+  const match = String(text || '').toLowerCase().match(/\btop\s*(\d{1,2})\b|\b(\d{1,2})\s*(besar|terbesar|teratas|tertinggi|terbanyak)\b/);
   const val = Number(match?.[1] || match?.[2] || fallback);
   return Number.isFinite(val) && val > 0 ? Math.min(val, 15) : fallback;
 }
@@ -202,21 +355,64 @@ function describePeriod({ year, months }) {
   return 'Semua periode tersedia';
 }
 
+function detectAnalyticalQuery(lower, tokens, period, limit) {
+  // "bulan mana revenue 2026 paling tinggi"
+  if (/\bbulan\s+(mana|apa)\b/.test(lower)) {
+    if (fuzzyHasWord(tokens, ['revenue', 'omzet', 'omset', 'invoice', 'dpp'])) {
+      return { intent: 'query_table', ...period, limit: /\b(tertinggi|terbesar|paling)\b/.test(lower) ? 3 : 12, query: '', tableQuery: { dataset: 'rekap', groupBy: 'month', agg: 'sum', metric: 'revenue_dpp', sort: /\b(terendah|terkecil)\b/.test(lower) ? 'asc' : 'desc' } };
+    }
+    if (fuzzyHasWord(tokens, ['kuponku', 'nominal'])) {
+      return { intent: 'query_table', ...period, limit: 3, query: '', tableQuery: { dataset: 'kuponkuChannel', groupBy: 'month', agg: 'sum', metric: 'nominal', sort: 'desc' } };
+    }
+    if (fuzzyHasWord(tokens, ['sms'])) {
+      return { intent: 'query_table', ...period, limit: 3, query: '', tableQuery: { dataset: 'sms', groupBy: 'month', agg: 'sum', metric: 'total', sort: 'desc' } };
+    }
+    if (fuzzyHasWord(tokens, ['medsos'])) {
+      return { intent: 'query_table', ...period, limit: 3, query: '', tableQuery: { dataset: 'medsos', groupBy: 'month', agg: 'sum', metric: 'total_usage', sort: 'desc' } };
+    }
+    if (fuzzyHasWord(tokens, ['waba'])) {
+      return { intent: 'query_table', ...period, limit: 3, query: '', tableQuery: { dataset: 'waba', groupBy: 'month', agg: 'sum', metric: 'total_price', sort: 'desc' } };
+    }
+  }
+  // "siapa sales dengan outstanding terbanyak"
+  if (fuzzyHasWord(tokens, ['sales', 'pic']) && fuzzyHasWord(tokens, ['outstanding', 'tunggakan', 'overdue'])) {
+    return { intent: 'query_table', ...period, limit, query: '', tableQuery: { dataset: 'outstanding', groupBy: 'sales', agg: 'sum', metric: 'amount', sort: 'desc' } };
+  }
+  // "provider paling banyak / terbesar"
+  if (fuzzyHasWord(tokens, ['provider', 'operator'])) {
+    const dataset = fuzzyHasWord(tokens, ['sms']) ? 'sms' : fuzzyHasWord(tokens, ['medsos']) ? 'medsos' : fuzzyHasWord(tokens, ['waba']) ? 'waba' : 'kuponkuChannel';
+    return { intent: 'query_table', ...period, limit, query: '', tableQuery: { dataset, groupBy: 'provider', agg: 'sum', metric: QUERYABLE_DATASETS[dataset].defaultMetric, sort: 'desc' } };
+  }
+  // "brand mana paling banyak di belum ada report"
+  if (/\bbelum\s+ada\s+report\b|\bbelum\s+report\b/.test(lower) && /\b(brand|mana|terbanyak|terbesar)\b/.test(lower)) {
+    return { intent: 'query_table', ...period, limit, query: '', tableQuery: { dataset: 'belumAdaReport', groupBy: 'brand', agg: 'count', metric: 'nominal_pipeline', sort: 'desc' } };
+  }
+  // "bandingkan X vs Y"
+  if (/\b(bandingkan|compare|vs|versus|lawan)\b/.test(lower)) {
+    return { intent: 'compare_brands', ...period, limit, query: '' };
+  }
+  return null;
+}
+
 export function classifyIntentRuleBased(message, now = new Date()) {
   const lower = String(message || '').toLowerCase().trim();
+  const tokens = tokenizeQuery(lower);
   const period = extractPeriodFromText(lower, now);
   const limit = extractLimit(lower, 5);
+
+  const analytical = detectAnalyticalQuery(lower, tokens, period, limit);
+  if (analytical) return analytical;
 
   if (/\b(halo|hai|hi|hello|bantuan|help|bisa apa|menu|panduan)\b/.test(lower)) {
     return { intent: 'help', ...period, limit, query: '' };
   }
-  if (/\b(promax|performax|kuponku\s+promax|campaign\s+performax)\b/.test(lower)) {
+  if (fuzzyHasWord(tokens, ['promax', 'performax'])) {
     return { intent: 'promax_summary', ...period, limit, query: '' };
   }
-  if (/\b(deposit|saldo|balance|account\s+balance)\b/.test(lower)) {
+  if (fuzzyHasWord(tokens, ['deposit', 'saldo', 'balance'])) {
     return { intent: 'deposit_summary', ...period, limit, query: '' };
   }
-  if (/\b(payment\s*method|metode\s*bayar|metode\s*pembayaran|cara\s*bayar|status\s*payment|status\s*pembayaran|prepaid|postpaid|credit\s*limit)\b/.test(lower)) {
+  if (fuzzyHasWord(tokens, ['payment', 'method', 'metode', 'pembayaran', 'bayar', 'prepaid', 'postpaid'])) {
     return { intent: 'payment_method_summary', ...period, limit, query: '' };
   }
   if (/\bbelum\s+ada\s+report\b|\bbelum\s+report\b|\bstatus\s+report\b/.test(lower)) {
@@ -225,26 +421,26 @@ export function classifyIntentRuleBased(message, now = new Date()) {
   if (/\bbak\s+campaign\b|\bapproval\s+bak\b|\bstatus\s+bak\b/.test(lower)) {
     return { intent: 'bak_campaign', ...period, limit, query: '' };
   }
-  if (/\b(outstanding|tunggakan|piutang|overdue|belum\s+bayar|jatuh\s+tempo|bupot)\b/.test(lower)) {
+  if (fuzzyHasWord(tokens, ['outstanding', 'tunggakan', 'piutang', 'overdue', 'bupot'])) {
     return { intent: 'outstanding_summary', ...period, limit, query: '' };
   }
-  if (/\b(sales|pic|marketing|account\s+executive)\b/.test(lower)) {
+  if (fuzzyHasWord(tokens, ['sales', 'marketing'])) {
     return { intent: 'sales_summary', ...period, limit, query: '' };
   }
-  if (/\b(brand|merchant|klien|client|perusahaan)\b/.test(lower)) {
+  if (fuzzyHasWord(tokens, ['brand', 'merchant', 'klien', 'client', 'perusahaan'])) {
     return { intent: 'top_brands', ...period, limit, query: '' };
   }
-  if (/\b(channel|kanal|sms|medsos|waba|whatsapp|kuponku)\b/.test(lower)) {
+  if (fuzzyHasWord(tokens, ['channel', 'kanal', 'sms', 'medsos', 'waba', 'whatsapp', 'kuponku'])) {
     return { intent: 'channel_summary', ...period, limit, query: '' };
   }
-  if (/\b(revenue|omzet|omset|pendapatan|hpp|gop|margin|usage|ringkasan|overview|rekap|total)\b/.test(lower)) {
+  if (fuzzyHasWord(tokens, ['revenue', 'omzet', 'omset', 'pendapatan', 'hpp', 'gop', 'margin', 'usage', 'ringkasan', 'overview', 'rekap', 'total'])) {
     return { intent: 'overview_summary', ...period, limit, query: '' };
   }
 
   return { intent: 'help', ...period, limit, query: '' };
 }
 
-function buildIntentPrompt(message, role) {
+function buildIntentPrompt(message, role, history = []) {
   const catalog = role === 'performax_viewer'
     ? [
         '- promax_summary: katalog brand atau campaign Kuponku Performax',
@@ -253,21 +449,43 @@ function buildIntentPrompt(message, role) {
     : [
         '- overview_summary: ringkasan/total revenue, omzet, usage, HPP, GOP, margin',
         '- channel_summary: breakdown usage per channel (Kuponku, SMS, Medsos, WABA)',
-        '- top_brands: peringkat/daftar brand atau merchant berdasarkan usage',
-        '- sales_summary: peringkat/revenue per sales atau PIC',
-        '- outstanding_summary: tagihan belum bayar, tunggakan, overdue, piutang, bupot',
-        '- deposit_summary: saldo deposit atau account balance',
+        '- top_brands: peringkat/daftar brand berdasarkan usage',
+        '- sales_summary: peringkat/revenue per sales',
+        '- payment_method_summary: payment method / status pembayaran',
+        '- outstanding_summary: tagihan belum bayar, tunggakan, overdue, bupot',
+        '- belum_ada_report: daftar campaign belum ada report',
+        '- bak_campaign: status approval BAK campaign',
+        '- deposit_summary: saldo deposit / account balance',
+        '- compare_brands: membandingkan dua brand',
+        '- entity_lookup: informasi detail brand tertentu',
+        '- query_table: agregasi/filter bebas (isi tableQuery: {dataset, groupBy, agg, metric, sort})',
         '- promax_summary: katalog brand atau campaign Kuponku Performax',
         '- help: sapaan atau pertanyaan umum di luar data',
       ];
+  const recent = Array.isArray(history) && history.length
+    ? ['Konteks singkat sebelumnya:', ...history.slice(-4).map(h => `${h.role}: ${String(h.text || '').slice(0, 120)}`)].join('\n')
+    : '';
   return [
     'Kamu adalah router intent read-only untuk dashboard advertising Bahasa Indonesia.',
     'Balas HANYA JSON valid tanpa penjelasan.',
     'Daftar intent:',
     ...catalog,
-    'Format: {"intent":"...","year":null,"months":[],"limit":5,"query":""}',
+    'Format: {"intent":"...","year":null,"months":[],"limit":5,"query":"","tableQuery":null}',
+    ...(recent ? [recent] : []),
     `Pertanyaan: ${JSON.stringify(String(message || '').slice(0, 500))}`,
   ].join('\n');
+}
+
+function sanitizeTableQuery(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const dataset = String(raw.dataset || '').trim();
+  const spec = QUERYABLE_DATASETS[dataset];
+  if (!spec) return null;
+  const groupBy = spec.fields.includes(String(raw.groupBy || '').trim()) ? String(raw.groupBy).trim() : spec.fields[0];
+  const agg = ['sum', 'count', 'avg'].includes(raw.agg) ? raw.agg : 'sum';
+  const metric = NUMERIC_METRICS.has(String(raw.metric || '').trim()) ? String(raw.metric).trim() : spec.defaultMetric;
+  const sort = raw.sort === 'asc' ? 'asc' : 'desc';
+  return { dataset, groupBy, agg, metric, sort };
 }
 
 function sanitizeIntentPayload(raw, role, message, now) {
@@ -275,19 +493,19 @@ function sanitizeIntentPayload(raw, role, message, now) {
   if (!raw || typeof raw !== 'object') return fallback;
   let intent = String(raw.intent || '').trim();
   if (!ALLOWED_INTENTS.includes(intent)) return fallback;
-  // Small local models (e.g. 0.5b) occasionally fall back to "help" on clear domain queries.
   if (intent === 'help' && fallback.intent !== 'help') {
     intent = fallback.intent;
   }
   if (role === 'performax_viewer' && ADMIN_ONLY_INTENTS.has(intent)) {
-    return { intent: 'promax_summary', year: null, months: [], limit: 5, query: '' };
+    return { intent: 'promax_summary', year: null, months: [], limit: 5, query: '', tableQuery: null };
   }
-  // Keep period extraction 100% deterministic so small local models cannot hallucinate stale years (e.g. 2023).
+  // Keep period extraction 100% deterministic so small local models cannot hallucinate stale years.
   const year = fallback.year;
   const months = fallback.months;
   const limit = Number.isInteger(raw.limit) && raw.limit >= 1 && raw.limit <= 15 ? raw.limit : fallback.limit;
   const query = typeof raw.query === 'string' ? raw.query.trim().slice(0, 80) : '';
-  return { intent, year, months, limit, query };
+  const tableQuery = fallback.tableQuery || sanitizeTableQuery(raw.tableQuery);
+  return { intent, year, months, limit, query, tableQuery };
 }
 
 function parseJsonLoose(text) {
@@ -298,14 +516,14 @@ function parseJsonLoose(text) {
   try { return JSON.parse(match[0]); } catch { return null; }
 }
 
-export async function classifyIntentHybrid(message, { role = 'admin', env = process.env, fetchImpl = fetch, now = new Date() } = {}) {
-  const prompt = buildIntentPrompt(message, role);
+export async function classifyIntentHybrid(message, { role = 'admin', env = process.env, fetchImpl = fetch, now = new Date(), history = [] } = {}) {
+  const prompt = buildIntentPrompt(message, role, history);
 
-  // 1. Self-hosted Ollama (Hybrid Intent-Only: only question text is sent, zero financial data)
+  // 1. Self-hosted Ollama (Hybrid Intent-Only: zero financial numbers sent out)
   if (env.OLLAMA_URL?.trim()) {
     try {
       const base = env.OLLAMA_URL.trim().replace(/\/+$/, '');
-      const model = env.OLLAMA_MODEL?.trim() || 'qwen2.5:1.5b';
+      const model = env.OLLAMA_MODEL?.trim() || 'qwen2.5:0.5b';
       const response = await fetchImpl(`${base}/api/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -314,7 +532,7 @@ export async function classifyIntentHybrid(message, { role = 'admin', env = proc
           prompt,
           format: 'json',
           stream: false,
-          options: { temperature: 0, num_predict: 120 },
+          options: { temperature: 0, num_predict: 160 },
         }),
         signal: AbortSignal.timeout(12000),
       });
@@ -326,11 +544,11 @@ export async function classifyIntentHybrid(message, { role = 'admin', env = proc
         }
       }
     } catch {
-      // Fall through cleanly to next engine
+      // Fall through cleanly
     }
   }
 
-  // 2. Optional Groq API free tier (Hybrid Intent-Only: only question text is sent)
+  // 2. Optional Groq API free tier (Hybrid Intent-Only)
   if (env.GROQ_API_KEY?.trim()) {
     try {
       const model = env.GROQ_MODEL?.trim() || 'llama-3.1-8b-instant';
@@ -343,7 +561,7 @@ export async function classifyIntentHybrid(message, { role = 'admin', env = proc
         body: JSON.stringify({
           model,
           temperature: 0,
-          max_tokens: 120,
+          max_tokens: 160,
           response_format: { type: 'json_object' },
           messages: [{ role: 'user', content: prompt }],
         }),
@@ -357,11 +575,11 @@ export async function classifyIntentHybrid(message, { role = 'admin', env = proc
         }
       }
     } catch {
-      // Fall through cleanly to deterministic rule-based engine
+      // Fall through cleanly
     }
   }
 
-  // 3. Built-in deterministic rule-based engine (0 cost, 0 external calls, 100% local)
+  // 3. Built-in deterministic fuzzy rule-based engine
   return { ...classifyIntentRuleBased(message, now), engine: 'local-rules' };
 }
 
@@ -375,6 +593,138 @@ function buildChannelData(data) {
     waba: data.waba || [],
     summaryKuponku: data.summaryKuponku || [],
   };
+}
+
+function matchesEntity(row, needle) {
+  const q = String(needle || '').trim().toLowerCase();
+  if (!q) return false;
+  return ['brand', 'nama_merchant', 'nama_perusahaan', 'company', 'sales'].some(field =>
+    String(row?.[field] || '').toLowerCase().includes(q)
+  );
+}
+
+function matchesPeriod(row, params) {
+  if (params.year && Number(row?.year ?? row?.tahun) !== Number(params.year)) return false;
+  if (params.months?.length && !params.months.includes(Number(row?.month))) return false;
+  return true;
+}
+
+function countField(rows, field) {
+  const map = new Map();
+  for (const r of rows) {
+    const val = String(r?.[field] || '').trim() || '(Kosong)';
+    map.set(val, (map.get(val) || 0) + 1);
+  }
+  return [...map.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+function formatCorrectionNote(hits) {
+  const notes = hits
+    .filter(h => !h.exact && h.matched)
+    .map(h => `"${h.matched}" → "${h.label}"`);
+  if (hits.some(h => h.fromHistory)) {
+    return `(menggunakan konteks sebelumnya: ${hits.map(h => `"${h.label}"`).join(', ')})`;
+  }
+  return notes.length ? `(koreksi typo otomatis: ${notes.join(', ')})` : '';
+}
+
+function handleQueryTable(data, params, updatedAt, entityFilter = '', note = '') {
+  const tq = params.tableQuery;
+  if (!tq || !QUERYABLE_DATASETS[tq.dataset]) {
+    return handleOverview(data, params, updatedAt);
+  }
+  const spec = QUERYABLE_DATASETS[tq.dataset];
+  const rawRows = Array.isArray(data[tq.dataset]) ? data[tq.dataset] : [];
+  const rows = rawRows.filter(r => matchesPeriod(r, params) && (!entityFilter || matchesEntity(r, entityFilter)));
+  const periodLabel = describePeriod(params);
+
+  if (!rows.length) {
+    return {
+      source: `Snapshot (${spec.label})`,
+      updatedAt,
+      answer: `Tidak ada data di ${spec.label}${entityFilter ? ` untuk "${entityFilter}"` : ''} pada periode ${periodLabel}.`,
+    };
+  }
+
+  const groups = new Map();
+  for (const r of rows) {
+    let keyVal = r?.[tq.groupBy];
+    if (tq.groupBy === 'month') {
+      const m = Number(keyVal);
+      keyVal = m >= 1 && m <= 12 ? MONTH_NAMES_ID[m] : '(Tanpa Bulan)';
+    } else {
+      keyVal = String(keyVal ?? '').trim() || '(Kosong)';
+    }
+    if (!groups.has(keyVal)) groups.set(keyVal, { label: keyVal, sum: 0, count: 0 });
+    const g = groups.get(keyVal);
+    g.sum += Number(r?.[tq.metric]) || 0;
+    g.count += 1;
+  }
+
+  const valueOf = (g) => {
+    if (tq.agg === 'count') return g.count;
+    if (tq.agg === 'avg') return g.count ? g.sum / g.count : 0;
+    return g.sum;
+  };
+  const ranked = [...groups.values()]
+    .sort((a, b) => (tq.sort === 'asc' ? valueOf(a) - valueOf(b) : valueOf(b) - valueOf(a)))
+    .slice(0, params.limit || 5);
+
+  const isCount = tq.agg === 'count';
+  const lines = [
+    `Analisis ${spec.label}${entityFilter ? ` — ${entityFilter}` : ''} (${periodLabel})`,
+    `Dikelompokkan per: ${tq.groupBy} (${isCount ? 'jumlah baris' : `${tq.agg} ${tq.metric}`})`,
+    ...(note ? [note] : []),
+    '',
+    ...ranked.map((g, i) => {
+      const formatted = isCount ? `${formatNumber(g.count)} baris` : `${formatRupiah(valueOf(g))} (${formatNumber(g.count)} baris)`;
+      return `${i + 1}. ${g.label}: ${formatted}`;
+    }),
+    '',
+    `Sumber data: ${spec.label} (update: ${formatDateTimeId(updatedAt)}).`,
+  ];
+  return { source: `Query Table (${spec.label})`, updatedAt, answer: lines.join('\n') };
+}
+
+function summarizeBrandCompact(data, entity, params) {
+  const rekapRows = (data.rekap || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+  const kcRows = (data.kuponkuChannel || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+  const smsRows = (data.sms || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+  const medsosRows = (data.medsos || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+  const wabaRows = (data.waba || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
+  const outRows = (data.outstanding || []).filter(r => matchesEntity(r, entity));
+
+  const invoiceDpp = rekapRows.reduce((s, r) => s + (Number(r.revenue_dpp) || 0), 0);
+  const usageTotal =
+    kcRows.reduce((s, r) => s + (Number(r.nominal) || 0), 0) +
+    smsRows.reduce((s, r) => s + (Number(r.total) || 0), 0) +
+    medsosRows.reduce((s, r) => s + (Number(r.total_usage) || 0), 0) +
+    wabaRows.reduce((s, r) => s + (Number(r.total_price) || 0), 0);
+  const outTotal = outRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const pm = countField(kcRows, 'payment_method').map(([k, v]) => `${k} (${v})`).join(', ') || '-';
+  return { entity, invoiceDpp, usageTotal, rekapCount: rekapRows.length, kcCount: kcRows.length, outTotal, outCount: outRows.length, pm };
+}
+
+function handleCompareBrands(data, params, hits, updatedAt) {
+  const periodLabel = describePeriod(params);
+  const note = formatCorrectionNote(hits);
+  const lines = [
+    `Perbandingan Brand — ${hits.map(h => h.label).join(' vs ')} (${periodLabel})`,
+    ...(note ? [note] : []),
+  ];
+  for (const hit of hits) {
+    const s = summarizeBrandCompact(data, hit.label, params);
+    lines.push(
+      '',
+      `• ${s.entity}:`,
+      `  - Revenue Invoice (DPP): ${formatRupiah(s.invoiceDpp)} (${formatNumber(s.rekapCount)} baris)`,
+      `  - Total Usage / Nominal: ${formatRupiah(s.usageTotal)} (Kuponku: ${formatNumber(s.kcCount)} campaign)`,
+      `  - Payment Method: ${s.pm}`,
+      `  - Outstanding (> 60 hari): ${formatRupiah(s.outTotal)} (${formatNumber(s.outCount)} item)`,
+    );
+  }
+  lines.push('', `Sumber data: Snapshot SharePoint — Semua Sheet (update: ${formatDateTimeId(updatedAt)}).`);
+  return { source: 'Perbandingan Brand (Semua Sheet)', updatedAt, answer: lines.join('\n') };
 }
 
 function handleOverview(data, params, updatedAt) {
@@ -440,11 +790,7 @@ function handleTopBrands(data, params, updatedAt) {
   const ranked = [...byBrand.values()].sort((a, b) => b.usage - a.usage).slice(0, params.limit || 5);
   const periodLabel = describePeriod(params);
   if (!ranked.length) {
-    return {
-      source: 'Snapshot Redis (SharePoint)',
-      updatedAt,
-      answer: `Tidak ada data usage brand untuk periode ${periodLabel}.`,
-    };
+    return { source: 'Snapshot Redis (SharePoint)', updatedAt, answer: `Tidak ada data usage brand untuk periode ${periodLabel}.` };
   }
   return {
     source: 'Snapshot Redis (SharePoint)',
@@ -464,11 +810,7 @@ function handleSales(data, params, updatedAt) {
   const ranked = [...result.rows].sort((a, b) => b.revenueUsage - a.revenueUsage).slice(0, params.limit || 5);
   const periodLabel = describePeriod(params);
   if (!ranked.length) {
-    return {
-      source: 'Snapshot Redis (SharePoint)',
-      updatedAt,
-      answer: `Tidak ada data sales untuk periode ${periodLabel}.`,
-    };
+    return { source: 'Snapshot Redis (SharePoint)', updatedAt, answer: `Tidak ada data sales untuk periode ${periodLabel}.` };
   }
   return {
     source: 'Snapshot Redis (SharePoint)',
@@ -486,16 +828,10 @@ function handleOutstanding(data, params, updatedAt) {
   const rows = Array.isArray(data.outstanding) ? data.outstanding : [];
   if (!rows.length) {
     const note = data.outstandingError ? ` (${data.outstandingError})` : '';
-    return {
-      source: 'Snapshot Redis (Outstanding)',
-      updatedAt,
-      answer: `Belum ada data outstanding yang tercatat di snapshot saat ini${note}.`,
-    };
+    return { source: 'Snapshot Redis (Outstanding)', updatedAt, answer: `Belum ada data outstanding yang tercatat di snapshot saat ini${note}.` };
   }
   const total = rows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
-  const sorted = [...rows]
-    .sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0))
-    .slice(0, params.limit || 5);
+  const sorted = [...rows].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0)).slice(0, params.limit || 5);
   return {
     source: 'Snapshot Redis (Outstanding)',
     updatedAt,
@@ -512,84 +848,7 @@ function handleOutstanding(data, params, updatedAt) {
   };
 }
 
-async function handleDeposit(env, requestImpl) {
-  if (!env.ACCOUNT_BALANCES_API_URL || !env.ACCOUNT_BALANCES_API_TOKEN) {
-    return {
-      source: 'Account Balances API',
-      updatedAt: null,
-      answer: 'Sumber Saldo Deposit (Account Balances API) belum dikonfigurasi di environment server ini.',
-    };
-  }
-  const rows = await loadDepositData(env, requestImpl);
-  const total = rows.reduce((sum, r) => sum + (Number(r.balance ?? r.amount ?? 0) || 0), 0);
-  const top = [...rows]
-    .sort((a, b) => (Number(b.balance ?? b.amount ?? 0) || 0) - (Number(a.balance ?? a.amount ?? 0) || 0))
-    .slice(0, 5);
-  return {
-    source: 'Account Balances API (Live)',
-    updatedAt: new Date().toISOString(),
-    answer: [
-      `Ringkasan Saldo Deposit Terbaru`,
-      `• Jumlah akun: ${formatNumber(rows.length)}`,
-      `• Total saldo: ${formatRupiah(total)}`,
-      ...(top.length ? [
-        '',
-        'Top 5 saldo terbesar:',
-        ...top.map((r, i) => `${i + 1}. ${r.account_name || r.name || r.brand || r.id || '-'} — ${formatRupiah(r.balance ?? r.amount ?? 0)}`),
-      ] : []),
-    ].join('\n'),
-  };
-}
-
-async function handlePromax(env, requestImpl) {
-  if (!env.KUPONKU_PROMAX_API_KEY || !env.KUPONKU_PROMAX_BASE_URL) {
-    return {
-      source: 'Kuponku Performax API',
-      updatedAt: null,
-      answer: 'API Kuponku Performax belum dikonfigurasi di environment server ini.',
-    };
-  }
-  const campaigns = await fetchPromaxPages(env, 'campaigns', {}, requestImpl);
-  const brands = campaignBrands(campaigns);
-  return {
-    source: 'Kuponku Performax API (Live)',
-    updatedAt: new Date().toISOString(),
-    answer: [
-      `Ringkasan Katalog Kuponku Performax`,
-      `• Total brand aktif/terdaftar: ${formatNumber(brands.length)}`,
-      `• Total campaign: ${formatNumber(campaigns.length)}`,
-      ...(brands.length ? [
-        '',
-        `Contoh brand: ${brands.slice(0, 8).map(b => b.name).join(', ')}${brands.length > 8 ? ', …' : ''}`,
-      ] : []),
-    ].join('\n'),
-  };
-}
-
-function matchesEntity(row, needle) {
-  const q = String(needle || '').trim().toLowerCase();
-  if (!q) return false;
-  return ['brand', 'nama_merchant', 'nama_perusahaan', 'company', 'sales'].some(field =>
-    String(row?.[field] || '').toLowerCase().includes(q)
-  );
-}
-
-function matchesPeriod(row, params) {
-  if (params.year && Number(row?.year) !== Number(params.year)) return false;
-  if (params.months?.length && !params.months.includes(Number(row?.month))) return false;
-  return true;
-}
-
-function countField(rows, field) {
-  const map = new Map();
-  for (const r of rows) {
-    const val = String(r?.[field] || '').trim() || '(Kosong)';
-    map.set(val, (map.get(val) || 0) + 1);
-  }
-  return [...map.entries()].sort((a, b) => b[1] - a[1]);
-}
-
-function handlePaymentMethod(data, params, updatedAt, entityFilter = '') {
+function handlePaymentMethod(data, params, updatedAt, entityFilter = '', note = '') {
   const periodLabel = describePeriod(params);
   const kcRows = (data.kuponkuChannel || []).filter(r => matchesPeriod(r, params) && (!entityFilter || matchesEntity(r, entityFilter)));
   const rekapRows = (data.rekap || []).filter(r => matchesPeriod(r, params) && (!entityFilter || matchesEntity(r, entityFilter)));
@@ -610,6 +869,7 @@ function handlePaymentMethod(data, params, updatedAt, entityFilter = '') {
     entityFilter
       ? `Payment Method & Status Pembayaran — ${entityFilter} (${periodLabel})`
       : `Ringkasan Payment Method & Status Pembayaran (${periodLabel})`,
+    ...(note ? [note] : []),
   ];
 
   if (pmCounts.size) {
@@ -678,7 +938,7 @@ function handleBakCampaign(data, params, updatedAt) {
   };
 }
 
-function handleEntityLookup(data, params, entity, updatedAt) {
+function handleEntityLookup(data, params, entity, updatedAt, note = '') {
   const periodLabel = describePeriod(params);
   const rekapRows = (data.rekap || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
   const kcRows = (data.kuponkuChannel || []).filter(r => matchesEntity(r, entity) && matchesPeriod(r, params));
@@ -697,25 +957,20 @@ function handleEntityLookup(data, params, entity, updatedAt) {
     };
   }
 
-  const lines = [`Ringkasan Lengkap: ${entity} — ${periodLabel}`];
+  const lines = [
+    `Ringkasan Lengkap: ${entity} — ${periodLabel}`,
+    ...(note ? [note] : []),
+  ];
 
-  // Payment method (kuponkuChannel)
   if (kcRows.length) {
-    const pmCounts = new Map();
-    for (const r of kcRows) {
-      const pm = String(r.payment_method || '').trim() || '(Kosong)';
-      pmCounts.set(pm, (pmCounts.get(pm) || 0) + 1);
-    }
+    const pmCounts = countField(kcRows, 'payment_method');
     const kcNominal = kcRows.reduce((s, r) => s + (Number(r.nominal) || 0), 0);
     lines.push('', `• Kuponku (${formatNumber(kcRows.length)} campaign, nominal ${formatRupiah(kcNominal)}):`);
-    lines.push(`  Payment method: ${[...pmCounts.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} (${v})`).join(', ')}`);
+    lines.push(`  Payment method: ${pmCounts.map(([k, v]) => `${k} (${v})`).join(', ')}`);
     const bakStatuses = countField(kcRows, 'status_approval_bak');
-    if (bakStatuses.length) {
-      lines.push(`  Status BAK: ${bakStatuses.slice(0, 4).map(([k, v]) => `${k} (${v})`).join(', ')}`);
-    }
+    if (bakStatuses.length) lines.push(`  Status BAK: ${bakStatuses.slice(0, 4).map(([k, v]) => `${k} (${v})`).join(', ')}`);
   }
 
-  // Rekap invoice & status payment
   if (rekapRows.length) {
     const rev = rekapRows.reduce((s, r) => s + (Number(r.revenue_dpp) || 0), 0);
     const pay = countField(rekapRows, 'status_payment');
@@ -727,7 +982,6 @@ function handleEntityLookup(data, params, entity, updatedAt) {
     if (sales.length) lines.push(`  Sales: ${sales.slice(0, 4).map(([k]) => k).join(', ')}`);
   }
 
-  // Other channels
   if (smsRows.length) {
     const total = smsRows.reduce((s, r) => s + (Number(r.total) || 0), 0);
     const pay = countField(smsRows, 'status_payment');
@@ -754,65 +1008,107 @@ function handleEntityLookup(data, params, entity, updatedAt) {
   return { source: 'Snapshot SharePoint (Semua Sheet)', updatedAt, answer: lines.join('\n') };
 }
 
-function handleHelp(role, updatedAt) {
-  const tips = role === 'performax_viewer'
-    ? ['• "Ringkasan katalog Kuponku Performax"']
-    : [
-        '• "Ringkasan revenue bulan ini" / "Ringkasan 2026"',
-        '• "Usage per channel bulan lalu"',
-        '• "Top 5 brand berdasarkan usage"',
-        '• "Payment method Burger King di 2026"',
-        '• "Top sales berdasarkan revenue"',
-        '• "Daftar outstanding terbesar"',
-        '• "Belum ada report bulan ini"',
-        '• "Cek saldo deposit terbaru"',
-        '• "Ringkasan Kuponku Performax"',
-      ];
+async function handleDeposit(env, requestImpl) {
+  if (!env.ACCOUNT_BALANCES_API_URL || !env.ACCOUNT_BALANCES_API_TOKEN) {
+    return { source: 'Account Balances API', updatedAt: null, answer: 'Sumber Saldo Deposit (Account Balances API) belum dikonfigurasi di environment server ini.' };
+  }
+  const rows = await loadDepositData(env, requestImpl);
+  const total = rows.reduce((sum, r) => sum + (Number(r.balance ?? r.amount ?? 0) || 0), 0);
+  const top = [...rows].sort((a, b) => (Number(b.balance ?? b.amount ?? 0) || 0) - (Number(a.balance ?? a.amount ?? 0) || 0)).slice(0, 5);
   return {
-    source: 'Asisten Lokal',
-    updatedAt,
+    source: 'Account Balances API (Live)',
+    updatedAt: new Date().toISOString(),
     answer: [
-      'Aku bisa bantu menjawab dari semua data dashboard berikut:',
-      ...tips,
+      `Ringkasan Saldo Deposit Terbaru`,
+      `• Jumlah akun: ${formatNumber(rows.length)}`,
+      `• Total saldo: ${formatRupiah(total)}`,
+      ...(top.length ? ['', 'Top 5 saldo terbesar:', ...top.map((r, i) => `${i + 1}. ${r.account_name || r.name || r.brand || r.id || '-'} — ${formatRupiah(r.balance ?? r.amount ?? 0)}`)] : []),
     ].join('\n'),
   };
 }
 
-export async function runChatTool(intentPayload, { role = 'admin', snapshot = null, env = process.env, fetchImpl = fetch, rawMessage = '' } = {}) {
+async function handlePromax(env, requestImpl) {
+  if (!env.KUPONKU_PROMAX_API_KEY || !env.KUPONKU_PROMAX_BASE_URL) {
+    return { source: 'Kuponku Performax API', updatedAt: null, answer: 'API Kuponku Performax belum dikonfigurasi di environment server ini.' };
+  }
+  const campaigns = await fetchPromaxPages(env, 'campaigns', {}, requestImpl);
+  const brands = campaignBrands(campaigns);
+  return {
+    source: 'Kuponku Performax API (Live)',
+    updatedAt: new Date().toISOString(),
+    answer: [
+      `Ringkasan Katalog Kuponku Performax`,
+      `• Total brand aktif/terdaftar: ${formatNumber(brands.length)}`,
+      `• Total campaign: ${formatNumber(campaigns.length)}`,
+      ...(brands.length ? ['', `Contoh brand: ${brands.slice(0, 8).map(b => b.name).join(', ')}${brands.length > 8 ? ', …' : ''}`] : []),
+    ].join('\n'),
+  };
+}
+
+function handleHelp(role, updatedAt) {
+  const tips = role === 'performax_viewer'
+    ? ['• "Ringkasan katalog Kuponku Performax"']
+    : [
+        '• "Ringkasan revenue bulan ini" / "Bulan mana revenue 2026 paling tinggi?"',
+        '• "Payment method burgr king 2026" (tahan typo!)',
+        '• "Bandingkan Burger King vs KFC 2026"',
+        '• "Kalau di 2025 bagaimana?" (mengingat konteks chat)',
+        '• "Siapa sales dengan outstanding terbanyak?"',
+        '• "Top 5 brand berdasarkan usage"',
+        '• "Belum ada report bulan ini"',
+        '• "Cek saldo deposit terbaru"',
+      ];
+  return { source: 'Asisten Lokal', updatedAt, answer: ['Aku bisa bantu menjawab dari semua data dashboard berikut:', ...tips].join('\n') };
+}
+
+export async function runChatTool(intentPayload, { role = 'admin', snapshot = null, env = process.env, fetchImpl = fetch, rawMessage = '', history = [] } = {}) {
   if (role === 'performax_viewer' && ADMIN_ONLY_INTENTS.has(intentPayload.intent)) {
-    return {
-      source: 'Kontrol Akses (RBAC)',
-      updatedAt: null,
-      answer: 'Akun ini hanya memiliki akses ke data Kuponku Performax.',
-    };
+    return { source: 'Kontrol Akses (RBAC)', updatedAt: null, answer: 'Akun ini hanya memiliki akses ke data Kuponku Performax.' };
   }
 
-  if (intentPayload.intent === 'promax_summary') {
-    return handlePromax(env, fetchImpl);
-  }
-  if (intentPayload.intent === 'deposit_summary') {
-    return handleDeposit(env, fetchImpl);
-  }
+  if (intentPayload.intent === 'promax_summary') return handlePromax(env, fetchImpl);
+  if (intentPayload.intent === 'deposit_summary') return handleDeposit(env, fetchImpl);
   if (!snapshot) {
     if (intentPayload.intent === 'help') return handleHelp(role, null);
-    return {
-      source: 'Snapshot Redis',
-      updatedAt: null,
-      answer: 'Snapshot data belum tersedia. Klik tombol perbarui data di dashboard terlebih dahulu.',
-    };
+    return { source: 'Snapshot Redis', updatedAt: null, answer: 'Snapshot data belum tersedia. Klik tombol perbarui data di dashboard terlebih dahulu.' };
   }
 
   const { data, updatedAt, version } = decodeServerSnapshot(snapshot);
-  const detectedEntity = role === 'admin'
-    ? (intentPayload.query || findEntityInMessage(rawMessage, data, version))
-    : null;
+  const directHits = role === 'admin' ? findEntitiesInMessage(rawMessage, data, version, 2) : [];
 
-  // Auto-route entity questions (e.g. "burger king di 2026 bagaimana payment methodnya") across ALL sheets
-  if (detectedEntity && ['help', 'entity_lookup', 'payment_method_summary', 'overview_summary', 'top_brands'].includes(intentPayload.intent)) {
-    if (intentPayload.intent === 'payment_method_summary' || /\b(payment\s*method|metode\s*bayar|metode\s*pembayaran|cara\s*bayar)\b/i.test(rawMessage)) {
-      return handlePaymentMethod(data, intentPayload, updatedAt, detectedEntity);
+  // Multi-turn follow-up: inherit last mentioned brand if the user asks "kalau 2025 bagaimana?" / "payment methodnya?"
+  let hits = directHits;
+  const isFollowUp = /\b(kalau|klo|gimana|bagaimana|terus|lalu|juga|nya)\b/i.test(rawMessage) && (intentPayload.year || intentPayload.months?.length || intentPayload.intent === 'payment_method_summary' || intentPayload.intent === 'help');
+  if (role === 'admin' && !hits.length && isFollowUp && intentPayload.intent !== 'query_table') {
+    const prev = findEntityFromHistory(history, data, version);
+    if (prev) hits = [prev];
+  }
+
+  const note = formatCorrectionNote(hits);
+
+  // Compare 2+ brands side-by-side
+  if (role === 'admin' && (intentPayload.intent === 'compare_brands' || /\b(bandingkan|compare|vs|versus)\b/i.test(rawMessage))) {
+    if (hits.length >= 2) return handleCompareBrands(data, intentPayload, hits, updatedAt);
+    return {
+      source: 'Perbandingan Brand',
+      updatedAt,
+      answer: hits.length === 1
+        ? `Baru menemukan 1 brand ("${hits[0].label}") dari pertanyaanmu. Pastikan nama brand kedua ada di data (contoh: "bandingkan ${hits[0].label} vs <brand lain>").`
+        : 'Belum menemukan dua nama brand yang cocok di data untuk dibandingkan. Cek ejaan nama kedua brand lalu coba lagi.',
+    };
+  }
+
+  // Generic analytical table query (e.g. "bulan mana revenue 2026 paling tinggi?")
+  if (intentPayload.intent === 'query_table' && intentPayload.tableQuery) {
+    return handleQueryTable(data, intentPayload, updatedAt, hits[0]?.label || '', note);
+  }
+
+  // Auto-route entity questions (exact or typo-corrected) across ALL sheets
+  if (hits.length && ['help', 'entity_lookup', 'payment_method_summary', 'overview_summary', 'top_brands'].includes(intentPayload.intent)) {
+    if (intentPayload.intent === 'payment_method_summary' || fuzzyHasWord(tokenizeQuery(rawMessage), ['payment', 'method', 'metode', 'pembayaran', 'bayar'])) {
+      return handlePaymentMethod(data, intentPayload, updatedAt, hits[0].label, note);
     }
-    return handleEntityLookup(data, intentPayload, detectedEntity, updatedAt);
+    return handleEntityLookup(data, intentPayload, hits[0].label, updatedAt, note);
   }
 
   switch (intentPayload.intent) {

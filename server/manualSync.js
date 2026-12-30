@@ -99,9 +99,16 @@ export function createManualSyncMiddleware(root, execute = execFile, env = proce
         chunks.push(chunk);
       }
       let message = '';
+      let history = [];
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         message = String(body?.message || '').trim();
+        history = Array.isArray(body?.history)
+          ? body.history
+              .slice(-6)
+              .filter(item => item && (item.role === 'user' || item.role === 'assistant'))
+              .map(item => ({ role: item.role, text: String(item.text || '').slice(0, 300) }))
+          : [];
       } catch {
         return send(400, { ok: false, message: 'Permintaan tidak valid.' });
       }
@@ -110,8 +117,8 @@ export function createManualSyncMiddleware(root, execute = execFile, env = proce
       }
       try {
         const snapshot = loadLocalSnapshot();
-        const intentPayload = await classifyIntentHybrid(message, { role: user.role, env });
-        const result = await runChatTool(intentPayload, { role: user.role, snapshot, env, rawMessage: message });
+        const intentPayload = await classifyIntentHybrid(message, { role: user.role, env, history });
+        const result = await runChatTool(intentPayload, { role: user.role, snapshot, env, rawMessage: message, history });
         return send(200, {
           ok: true,
           answer: result.answer,
