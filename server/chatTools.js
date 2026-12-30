@@ -551,7 +551,7 @@ export async function classifyIntentHybrid(message, { role = 'admin', env = proc
   // 2. Optional Groq API free tier (Hybrid Intent-Only)
   if (env.GROQ_API_KEY?.trim()) {
     try {
-      const model = env.GROQ_MODEL?.trim() || 'llama-3.1-8b-instant';
+      const model = env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
       const response = await fetchImpl('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -561,8 +561,7 @@ export async function classifyIntentHybrid(message, { role = 'admin', env = proc
         body: JSON.stringify({
           model,
           temperature: 0,
-          max_tokens: 160,
-          response_format: { type: 'json_object' },
+          max_tokens: 512,
           messages: [{ role: 'user', content: prompt }],
         }),
         signal: AbortSignal.timeout(10000),

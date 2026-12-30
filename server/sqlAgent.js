@@ -267,7 +267,7 @@ export async function runGroqSqlAgent(message, { data, version, updatedAt, env =
   const apiKey = env.GROQ_API_KEY?.trim();
   if (!apiKey) return null;
 
-  const model = env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile';
+  const model = env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
   const messages = [{ role: 'system', content: buildSqlSystemPrompt(now) }];
 
   if (Array.isArray(history) && history.length) {
@@ -288,8 +288,7 @@ export async function runGroqSqlAgent(message, { data, version, updatedAt, env =
     body: JSON.stringify({
       model,
       temperature: 0,
-      max_tokens: 300,
-      response_format: { type: 'json_object' },
+      max_tokens: 1024,
       messages,
     }),
     signal: AbortSignal.timeout(12000),
