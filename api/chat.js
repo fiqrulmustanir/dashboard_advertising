@@ -1,6 +1,7 @@
 import { sessionUser, configured, sameOrigin, sendJson } from '../server/dashboardAuth.js';
 import { createRedisStore } from '../server/redisStore.js';
-import { classifyIntentHybrid, runChatTool } from '../server/chatTools.js';
+import { classifyIntentHybrid, runChatTool, decodeServerSnapshot } from '../server/chatTools.js';
+import { runGroqSqlAgent } from '../server/sqlAgent.js';
 
 function parseChatBody(req) {
   if (!String(req.headers['content-type'] || '').startsWith('application/json')) {
@@ -65,6 +66,35 @@ export function createChatHandler({
     }
 
     try {
+      // Schema-Only Text-to-SQL via Groq Free Tier (0% raw data sent; admin only; skips live APIs)
+      const isLiveApiQuestion = /\b(deposit|saldo|balance|promax|performax)\b/i.test(message);
+      if (env.GROQ_API_KEY?.trim() && user.role === 'admin' && snapshot && !isLiveApiQuestion) {
+        try {
+          const { data, updatedAt, version } = decodeServerSnapshot(snapshot);
+          const sqlResult = await runGroqSqlAgent(message, {
+            data,
+            version,
+            updatedAt,
+            env,
+            fetchImpl,
+            history,
+            now: new Date(now()),
+          });
+          if (sqlResult) {
+            return sendJson(res, 200, {
+              ok: true,
+              answer: sqlResult.answer,
+              source: sqlResult.source,
+              updatedAt: sqlResult.updatedAt,
+              intent: sqlResult.intent,
+              engine: sqlResult.engine,
+            });
+          }
+        } catch (sqlErr) {
+          console.warn('[Ask AI Groq SQL fallback]', sqlErr.message);
+        }
+      }
+
       const intentPayload = await classifyIntentHybrid(message, {
         role: user.role,
         env,

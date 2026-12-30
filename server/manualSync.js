@@ -10,7 +10,8 @@ import { createPromaxHandler } from '../api/kuponku-promax.js';
 import { syncFailureMessage } from './syncFailure.js';
 import { parseMainWorkbook } from './workbookData.js';
 import { parseOutstandingWorkbook } from '../src/services/outstandingData.js';
-import { classifyIntentHybrid, runChatTool } from './chatTools.js';
+import { classifyIntentHybrid, runChatTool, decodeServerSnapshot } from './chatTools.js';
+import { runGroqSqlAgent } from './sqlAgent.js';
 
 function createLocalSnapshotLoader(root) {
   let cached = null;
@@ -117,6 +118,25 @@ export function createManualSyncMiddleware(root, execute = execFile, env = proce
       }
       try {
         const snapshot = loadLocalSnapshot();
+        const isLiveApiQuestion = /\b(deposit|saldo|balance|promax|performax)\b/i.test(message);
+        if (env.GROQ_API_KEY?.trim() && user.role === 'admin' && snapshot && !isLiveApiQuestion) {
+          try {
+            const { data, updatedAt, version } = decodeServerSnapshot(snapshot);
+            const sqlResult = await runGroqSqlAgent(message, { data, version, updatedAt, env, history });
+            if (sqlResult) {
+              return send(200, {
+                ok: true,
+                answer: sqlResult.answer,
+                source: sqlResult.source,
+                updatedAt: sqlResult.updatedAt,
+                intent: sqlResult.intent,
+                engine: sqlResult.engine,
+              });
+            }
+          } catch (sqlErr) {
+            console.warn('[Ask AI Groq SQL dev fallback]', sqlErr.message);
+          }
+        }
         const intentPayload = await classifyIntentHybrid(message, { role: user.role, env, history });
         const result = await runChatTool(intentPayload, { role: user.role, snapshot, env, rawMessage: message, history });
         return send(200, {
