@@ -219,13 +219,12 @@ function sanitizeIntentPayload(raw, role, message, now) {
   if (role === 'performax_viewer' && ADMIN_ONLY_INTENTS.has(intent)) {
     return { intent: 'promax_summary', year: null, months: [], limit: 5, query: '' };
   }
-  const year = Number.isInteger(raw.year) && raw.year >= 2020 && raw.year <= 2035 ? raw.year : fallback.year;
-  const months = Array.isArray(raw.months)
-    ? [...new Set(raw.months.map(Number).filter(m => Number.isInteger(m) && m >= 1 && m <= 12))].sort((a, b) => a - b)
-    : fallback.months;
+  // Keep period extraction 100% deterministic so small local models cannot hallucinate stale years (e.g. 2023).
+  const year = fallback.year;
+  const months = fallback.months;
   const limit = Number.isInteger(raw.limit) && raw.limit >= 1 && raw.limit <= 15 ? raw.limit : fallback.limit;
   const query = typeof raw.query === 'string' ? raw.query.trim().slice(0, 80) : '';
-  return { intent, year, months: months.length ? months : fallback.months, limit, query };
+  return { intent, year, months, limit, query };
 }
 
 function parseJsonLoose(text) {
