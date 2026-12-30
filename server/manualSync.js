@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { authenticateUser } from './dashboardAuth.js';
@@ -7,6 +8,53 @@ import { createDepositHandler } from '../api/deposit-balance.js';
 import { createLocalDepositCache } from './depositCache.js';
 import { createPromaxHandler } from '../api/kuponku-promax.js';
 import { syncFailureMessage } from './syncFailure.js';
+import { parseMainWorkbook } from './workbookData.js';
+import { parseOutstandingWorkbook } from '../src/services/outstandingData.js';
+import { classifyIntentHybrid, runChatTool } from './chatTools.js';
+
+function createLocalSnapshotLoader(root) {
+  let cached = null;
+  let cachedMtime = '';
+  return () => {
+    const dir = path.join(root, 'public-excel');
+    const mainPath = path.join(dir, 'data.xlsx');
+    if (!fs.existsSync(mainPath)) return null;
+    const kuponkuSummaryPath = path.join(dir, 'kuponku_summary.json');
+    const outstandingPath = path.join(dir, 'data_outstanding.xlsx');
+    const metaPath = path.join(dir, 'data-version.json');
+    const sig = [mainPath, kuponkuSummaryPath, outstandingPath]
+      .map(p => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0))
+      .join(':');
+    if (cached && cachedMtime === sig) return cached;
+
+    const data = parseMainWorkbook(fs.readFileSync(mainPath));
+    if (fs.existsSync(kuponkuSummaryPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(kuponkuSummaryPath, 'utf8'));
+        data.kuponku = Array.isArray(parsed) ? parsed : (parsed.rows || []);
+      } catch {
+        data.kuponku = [];
+      }
+    }
+    if (fs.existsSync(outstandingPath)) {
+      try {
+        Object.assign(data, parseOutstandingWorkbook(fs.readFileSync(outstandingPath)));
+      } catch (err) {
+        data.outstandingError = err.message;
+      }
+    }
+    let updatedAt = new Date(fs.statSync(mainPath).mtimeMs).toISOString();
+    if (fs.existsSync(metaPath)) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        if (meta?.updatedAt) updatedAt = meta.updatedAt;
+      } catch {}
+    }
+    cached = { format: 'raw-v1', version: sig, updatedAt, data };
+    cachedMtime = sig;
+    return cached;
+  };
+}
 
 export function createManualSyncMiddleware(root, execute = execFile, env = process.env) {
   let running = null;
@@ -20,6 +68,7 @@ export function createManualSyncMiddleware(root, execute = execFile, env = proce
   };
   const promax = createPromaxHandler({ env, authorize: req => Boolean(userFor(req)) });
   const deposit = createDepositHandler({ env, store: createLocalDepositCache(root, env), authorize: req => Boolean(userFor(req)) });
+  const loadLocalSnapshot = createLocalSnapshotLoader(root);
 
   return async (req, res, next) => {
     const pathname = req.url?.split('?')[0];
@@ -33,6 +82,49 @@ export function createManualSyncMiddleware(root, execute = execFile, env = proce
     }
     if (pathname === '/api/kuponku-promax') return promax(req, res);
     if (pathname === '/api/deposit-balance') return deposit(req, res);
+
+    // Local Ask AI endpoint for Vite dev / preview server
+    if (pathname === '/api/chat') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      const send = (status, body) => { res.statusCode = status; res.end(JSON.stringify(body)); };
+      if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(405, { ok: false }); }
+      const user = userFor(req);
+      if (!user) return send(401, { ok: false, message: 'Silakan masuk kembali.' });
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 32768) return send(413, { ok: false, message: 'Permintaan terlalu besar.' });
+        chunks.push(chunk);
+      }
+      let message = '';
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        message = String(body?.message || '').trim();
+      } catch {
+        return send(400, { ok: false, message: 'Permintaan tidak valid.' });
+      }
+      if (!message || message.length > 500) {
+        return send(400, { ok: false, message: 'Pertanyaan harus diisi (maksimal 500 karakter).' });
+      }
+      try {
+        const snapshot = loadLocalSnapshot();
+        const intentPayload = await classifyIntentHybrid(message, { role: user.role, env });
+        const result = await runChatTool(intentPayload, { role: user.role, snapshot, env });
+        return send(200, {
+          ok: true,
+          answer: result.answer,
+          source: result.source,
+          updatedAt: result.updatedAt,
+          intent: intentPayload.intent,
+          engine: intentPayload.engine,
+        });
+      } catch (error) {
+        console.error('[Ask AI dev]', error.message);
+        return send(500, { ok: false, message: 'Maaf, gagal memproses pertanyaan saat ini.' });
+      }
+    }
 
     // Session endpoint for local Vite dev / preview server
     if (pathname === '/api/session') {

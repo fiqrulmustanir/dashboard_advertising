@@ -56,6 +56,9 @@ let cachedSnapshotVersion = null;
 let cachedSnapshotData = null;
 
 export function decodeServerSnapshot(snapshot) {
+  if (snapshot?.format === 'raw-v1' && snapshot?.data) {
+    return { data: validateSnapshotData(snapshot.data), updatedAt: snapshot.updatedAt, version: snapshot.version };
+  }
   if (!snapshot?.version || !snapshot?.payload || snapshot.format !== 'gzip-base64-v1') {
     throw new Error('Snapshot data belum tersedia.');
   }
